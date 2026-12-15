@@ -24,6 +24,7 @@ export class FixedLoop {
   private accumulator = 0;
   private _tick = 0;
   private _simTime = 0;
+  private halted = false;
   /** Simulation speed multiplier applied to real time in advance(). 0 freezes the simulation. */
   timeScale = 1;
 
@@ -59,25 +60,43 @@ export class FixedLoop {
     if (this.accumulator > maxAccum) this.accumulator = maxAccum;
     let steps = 0;
     // The epsilon keeps 60 Hz displays from alternating 0/2 steps because of float drift.
+    this.halted = false;
     while (this.accumulator >= this.fixedDt - 1e-9 && steps < this.maxStepsPerAdvance) {
       this.accumulator -= this.fixedDt;
       this.runStep();
       steps++;
+      if (this.halted) {
+        this.accumulator = 0;
+        break;
+      }
     }
     if (this.accumulator < 0) this.accumulator = 0;
     return steps;
   }
 
-  /** Runs round(seconds / fixedDt) steps immediately. Returns the number of steps run. */
+  /**
+   * Runs round(seconds / fixedDt) steps immediately, stopping early if halt() is called from
+   * inside a step. Returns the number of steps run.
+   */
   stepSeconds(seconds: number): number {
-    const steps = Math.max(0, Math.round(seconds / this.fixedDt));
-    for (let i = 0; i < steps; i++) this.runStep();
+    return this.stepTicks(Math.max(0, Math.round(seconds / this.fixedDt)));
+  }
+
+  /** Runs up to n steps immediately (fewer if halt() is called). Returns the number run. */
+  stepTicks(n: number): number {
+    this.halted = false;
+    let steps = 0;
+    for (let i = 0; i < n; i++) {
+      this.runStep();
+      steps++;
+      if (this.halted) break;
+    }
     return steps;
   }
 
-  /** Runs exactly n steps immediately. */
-  stepTicks(n: number): void {
-    for (let i = 0; i < n; i++) this.runStep();
+  /** Call from inside a step to stop the advance()/stepSeconds() in progress (pause, state change). */
+  halt(): void {
+    this.halted = true;
   }
 
   /** Drops accumulated real time (call after a pause so the simulation does not jump). */

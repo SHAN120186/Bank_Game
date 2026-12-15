@@ -11,6 +11,8 @@ export default defineConfig({
     cssCodeSplit: false,
     chunkSizeWarningLimit: 8000,
     sourcemap: false,
+    // No preload polyfill: it would be the only code path that could call fetch().
+    modulePreload: { polyfill: false },
   },
   server: { host: '127.0.0.1', port: 5173 },
   preview: { host: '127.0.0.1', port: 4173 },

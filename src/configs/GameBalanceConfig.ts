@@ -7,6 +7,12 @@ export interface GameBalanceConfig {
   // ---- TZ reference-code constants --------------------------------------------------------
   /** Sprint is available only while stamina is above this. */
   sprintMinStamina: number;
+  /**
+   * Ours: after sprinting until exhaustion (stamina fell to sprintMinStamina with the key still
+   * held) the sprint re-engages by itself only above this, so the speed does not flicker at the limit.
+   * Releasing and pressing the key again restarts the sprint as soon as stamina > sprintMinStamina.
+   */
+  sprintResumeStamina: number;
   /** Stamina spent per second while sprinting. */
   sprintStaminaDrain: number;
   /** Stamina cost of one dash; a dash needs at least this much. */
@@ -70,6 +76,7 @@ export interface GameBalanceConfig {
 
 export const GAME_BALANCE: Readonly<GameBalanceConfig> = Object.freeze({
   sprintMinStamina: 5,
+  sprintResumeStamina: 20,
   sprintStaminaDrain: 20,
   dashStaminaCost: 25,
   visorMinEnergyToActivate: 10,

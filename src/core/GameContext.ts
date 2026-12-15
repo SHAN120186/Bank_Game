@@ -1,0 +1,237 @@
+import type * as THREE from 'three';
+import type { GameBalanceConfig } from '../configs/GameBalanceConfig';
+import type { PlayerConfig } from '../configs/PlayerConfig';
+import type { EnemyTypeDefinition } from '../configs/EnemyDefinition';
+import type { FloorDefinition } from '../configs/FloorDefinition';
+import type { GadgetDefinition } from '../configs/GadgetDefinition';
+import type { UpgradeDefinition } from '../configs/UpgradeDefinition';
+import type { InteractableKindDefinition } from '../level/Interactable';
+import type { InteractionSystem } from '../level/InteractionSystem';
+import type { Level } from '../level/Level';
+import type { PropDefinition } from '../level/LevelBuilder';
+import type { GadgetSystem } from '../player/GadgetSystem';
+import type { Player } from '../player/Player';
+import type { UpgradeManager } from '../player/UpgradeManager';
+import type { CameraRig } from '../render/CameraRig';
+import type { CharacterFactory } from '../render/CharacterRig';
+import type { LightRig } from '../render/Lighting';
+import type { MaterialLibrary } from '../render/materials';
+import type { RenderSystem } from '../render/Renderer';
+import type { TweenRunner } from '../render/Tween';
+import type { HudWidgetDefinition, UIRoot, UIScreenDefinition } from '../ui/UIRoot';
+import type { IEnemyManager, IWaveManager } from './contracts';
+import { NullEnemyManager, NullWaveManager } from './contracts';
+import type { DamageSystem } from './Damage';
+import type { EventBus } from './EventBus';
+import type { GameStateManager } from './GameStateManager';
+import type { InputManager } from './Input';
+import type { Loc } from './Loc';
+import type { Registry } from './Registry';
+import type { Rng } from './Rng';
+import type { ISaveSystem } from './SaveSystem';
+import type { Settings } from './Settings';
+import type { SystemManager } from './Systems';
+import { NullARMarkers, NullAudio, NullVfx, NullVisorFX, type IARMarkers, type IAudio, type IVfx, type IVisorFX } from './services';
+import type { Vec3 } from './types';
+
+/**
+ * Swappable services. Add your own service type by declaration merging:
+ *
+ *   declare module '../core/GameContext' { interface ServiceMap { score: IScoreManager } }
+ *   ctx.services.provide('score', new ScoreManager(ctx));
+ *   ctx.services.get('score').add(...);
+ */
+export interface ServiceMap {
+  audio: IAudio;
+  vfx: IVfx;
+  visorFx: IVisorFX;
+  arMarkers: IARMarkers;
+  enemies: IEnemyManager;
+  waves: IWaveManager;
+}
+
+/**
+ * Service container. Always read a service at the moment of use (`ctx.services.audio.play(...)`);
+ * never keep the reference, because implementations are swapped in after boot.
+ */
+export class Services {
+  private readonly impl: Partial<ServiceMap> = {
+    audio: new NullAudio(),
+    vfx: new NullVfx(),
+    visorFx: new NullVisorFX(),
+    arMarkers: new NullARMarkers(),
+    enemies: new NullEnemyManager(),
+    waves: new NullWaveManager(),
+  };
+
+  get audio(): IAudio {
+    return this.impl.audio as IAudio;
+  }
+  get vfx(): IVfx {
+    return this.impl.vfx as IVfx;
+  }
+  get visorFx(): IVisorFX {
+    return this.impl.visorFx as IVisorFX;
+  }
+  get arMarkers(): IARMarkers {
+    return this.impl.arMarkers as IARMarkers;
+  }
+  get enemies(): IEnemyManager {
+    return this.impl.enemies as IEnemyManager;
+  }
+  get waves(): IWaveManager {
+    return this.impl.waves as IWaveManager;
+  }
+
+  /** Installs (or replaces) an implementation. The previous one is disposed if it has dispose(). */
+  provide<K extends keyof ServiceMap>(name: K, implementation: ServiceMap[K]): void {
+    const previous = this.impl[name] as { dispose?: () => void } | undefined;
+    if (previous === (implementation as unknown)) return;
+    this.impl[name] = implementation;
+    try {
+      previous?.dispose?.();
+    } catch (error) {
+      console.error(`[Services] disposing the previous "${String(name)}" threw`, error);
+    }
+  }
+
+  /** Returns a service or throws when nothing was provided under that name. */
+  get<K extends keyof ServiceMap>(name: K): ServiceMap[K] {
+    const s = this.impl[name];
+    if (s === undefined) throw new Error(`[Services] no service "${String(name)}" has been provided`);
+    return s as ServiceMap[K];
+  }
+
+  has(name: keyof ServiceMap): boolean {
+    return this.impl[name] !== undefined;
+  }
+}
+
+/** Every content registry. All of them are filled automatically at boot (see registries.ts). */
+export interface Registries {
+  /** src/ai/types/*.ts */
+  readonly enemies: Registry<EnemyTypeDefinition>;
+  /** src/level/floors/*.ts */
+  readonly floors: Registry<FloorDefinition>;
+  /** src/level/interactables/*.ts */
+  readonly interactables: Registry<InteractableKindDefinition>;
+  /** src/level/props/*.ts */
+  readonly props: Registry<PropDefinition>;
+  /** src/player/gadgets/*.ts */
+  readonly gadgets: Registry<GadgetDefinition>;
+  /** src/configs/upgrades/*.ts */
+  readonly upgrades: Registry<UpgradeDefinition>;
+  /** src/ui/screens/*.ts */
+  readonly screens: Registry<UIScreenDefinition>;
+  /** src/ui/hud/*.ts */
+  readonly hudWidgets: Registry<HudWidgetDefinition>;
+}
+
+export interface GameConfig {
+  readonly player: Readonly<PlayerConfig>;
+  readonly balance: Readonly<GameBalanceConfig>;
+}
+
+/** Clocks. Updated by Game; read-only for everyone else. */
+export interface GameTime {
+  /** Fixed simulation steps so far. */
+  tick: number;
+  /** Simulated seconds (tick / 60). Frozen while paused or in menus. */
+  simTime: number;
+  /** The fixed step, 1/60. */
+  readonly fixedDt: number;
+  /** Real seconds of the last rendered frame. */
+  frameDt: number;
+  /** Real seconds since boot. */
+  realTime: number;
+  /** Render interpolation factor between the last two simulation steps. */
+  alpha: number;
+  /** Rendered frames so far. */
+  frame: number;
+}
+
+/**
+ * State of the current run. Flow/score modules add their own fields by declaration merging:
+ *   declare module '../core/GameContext' { interface RunState { rescued: number } }
+ */
+export interface RunState {
+  /** 1-based day (the four floors repeat every day with stronger waves). */
+  day: number;
+  /** Floor being played, null in the main menu. */
+  floorId: string | null;
+  /** 1.0..3.0, see balance.actionScore. */
+  karmaMultiplier: number;
+  score: number;
+  /** Simulated seconds spent on the current floor. */
+  floorTime: number;
+}
+
+/** Hooks other modules give to the window.__FT__ debug API. */
+export interface DebugHooks {
+  /** Extra JSON-serialisable sections for __FT__.snapshot(): key -> provider. */
+  readonly snapshotProviders: Map<string, () => unknown>;
+  /** Named commands callable as __FT__.run(name, ...args). */
+  readonly commands: Map<string, (...args: unknown[]) => unknown>;
+}
+
+/** What Game exposes to the rest of the code (flow control). */
+export interface IGame {
+  /** Loads a floor (unloading the current one), places the hero at its spawn. */
+  loadFloor(floorId: string): Level;
+  unloadFloor(): void;
+  /** Starts a run on a floor and enters ActionMode. Default floor: the first in play order. */
+  startRun(options?: { floorId?: string; state?: 'ActionMode' | 'BankRoutine'; newGame?: boolean }): void;
+  /** Back to the main menu (keeps the floor as a backdrop). */
+  returnToMenu(): void;
+  /** Runs the simulation synchronously for `seconds` (no rendering). Returns the steps run. */
+  simulate(seconds: number): number;
+  /** Renders one frame immediately (no-op without a renderer). */
+  renderNow(): void;
+  /** Stops/starts feeding real time into the simulation (debug). */
+  setRealtimePaused(paused: boolean): void;
+  readonly realtimePaused: boolean;
+}
+
+/**
+ * The service container handed to every module. There are no global singletons: whatever a
+ * module needs, it takes from here.
+ */
+export interface GameContext {
+  readonly events: EventBus;
+  readonly input: InputManager;
+  readonly loc: Loc;
+  /** Seeded RNG for gameplay rolls. */
+  readonly rng: Rng;
+  readonly save: ISaveSystem;
+  readonly settings: Settings;
+  readonly config: GameConfig;
+  readonly registries: Registries;
+  readonly state: GameStateManager;
+  readonly time: GameTime;
+  readonly services: Services;
+  readonly systems: SystemManager;
+  readonly damage: DamageSystem;
+  readonly tweens: TweenRunner;
+  readonly scene: THREE.Scene;
+  readonly materials: MaterialLibrary;
+  readonly characters: CharacterFactory;
+  readonly lights: LightRig;
+  readonly camera: CameraRig;
+  /** Null in headless mode (unit tests). */
+  readonly render: RenderSystem | null;
+  /** Null in headless mode. */
+  readonly ui: UIRoot | null;
+  readonly player: Player;
+  readonly interaction: InteractionSystem;
+  readonly gadgets: GadgetSystem;
+  readonly upgrades: UpgradeManager;
+  readonly run: RunState;
+  readonly debug: DebugHooks;
+  readonly game: IGame;
+  /** The loaded floor, null before the first load. */
+  level: Level | null;
+  /** Unique ids for entities (the hero is 1). */
+  nextEntityId(): number;
+}
+
+export type { Vec3 };
