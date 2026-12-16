@@ -1,8 +1,10 @@
 export default {
   subtitle: 'Kassir, AR-vizor va bitta juda uzun smena.',
   play: 'Oʻynash',
+  continueShift: 'Smenani davom ettirish',
+  touchHint: 'Chap stik — harakat · ekran boʻylab suring — kamera · oʻngdagi tugmalar — zarba, kuchli zarba, siltanish, vizor va amal',
   language: 'Til',
-  controlsHint: 'WASD — harakat · Shift — yugurish · Probel — siltanish · E — harakat · Q — vizor · sichqoncha — kamera · Esc — pauza',
+  controlsHint: 'WASD — harakat · Shift — yugurish · Probel — siltanish · J yoki sichqonchaning chap tugmasi — zarba · K yoki oʻng tugma — kuchli zarba · Q — vizor · E — amal · sichqoncha — kamera · Esc — pauza',
   paused: 'Pauza',
   resume: 'Davom etish',
   restart: 'Qaytadan',

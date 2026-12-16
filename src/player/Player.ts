@@ -1,6 +1,6 @@
 import type * as THREE from 'three';
 import { NullPlayerCombat, NullVisorSystem, type Combatant, type IPlayerCombat, type IVisorSystem } from '../core/contracts';
-import type { DamageInfo, Team } from '../core/Damage';
+import { DamageInterceptorList, type DamageInfo, type DamageInterceptor, type Team } from '../core/Damage';
 import type { GameContext } from '../core/GameContext';
 import { lerp, wrapAngle, type Disposer, type Vec2 } from '../core/types';
 import { CollisionLayer, type CircleBody } from '../level/CollisionWorld';
@@ -41,6 +41,13 @@ export class Player implements Combatant, CameraFollowTarget {
   /** Replaced by VisorSystem. */
   visor: IVisorSystem = new NullVisorSystem();
   body: CircleBody | null = null;
+  /**
+   * The hero's own damage interceptors (IDamageable.damageInterceptors): dash / mercy
+   * invulnerability (priority 100) and damageTakenMultiplier (priority 20). Shields and other
+   * gadgets add theirs with addDamageInterceptor().
+   */
+  private readonly interceptors = new DamageInterceptorList();
+  private animFreeze = 0;
 
   private level: Level | null = null;
   private prevX = 0;
@@ -53,6 +60,7 @@ export class Player implements Combatant, CameraFollowTarget {
   private defeated = false;
   private leanRoll = 0;
   private leanPitch = 0;
+  private lastStride = 0;
   private readonly disposers: Disposer[] = [];
 
   constructor(private readonly ctx: GameContext) {
@@ -65,21 +73,21 @@ export class Player implements Combatant, CameraFollowTarget {
     ctx.scene.add(this.rig.root);
 
     // Dash (and anything else that calls controller.setInvulnerable) makes the hero untouchable.
+    this.interceptors.add({
+      id: 'player-invulnerable',
+      priority: 100,
+      intercept: (info) => {
+        if (this.controller.isInvulnerable) info.cancel('invulnerable');
+      },
+    });
+    this.interceptors.add({
+      id: 'player-damage-taken',
+      priority: 20,
+      intercept: (info) => info.scale(this.stats.get('damageTakenMultiplier')),
+    });
     this.disposers.push(
-      ctx.damage.addInterceptor({
-        id: 'player-invulnerable',
-        priority: 100,
-        intercept: (info) => {
-          if (info.target === this && this.controller.isInvulnerable) info.cancel('invulnerable');
-        },
-      }),
-      ctx.damage.addInterceptor({
-        id: 'player-damage-taken',
-        priority: 20,
-        intercept: (info) => {
-          if (info.target === this) info.amount *= this.stats.get('damageTakenMultiplier');
-        },
-      }),
+      ctx.events.on('playerDashed', () => ctx.services.audio.play('player.dash')),
+      ctx.events.on('playerLevelUp', () => ctx.services.audio.play('level.up')),
     );
   }
 
@@ -114,6 +122,15 @@ export class Player implements Combatant, CameraFollowTarget {
   get isDefeated(): boolean {
     return this.defeated;
   }
+  /** IDamageable: interceptors that only see hits aimed at the hero, highest priority first. */
+  get damageInterceptors(): readonly DamageInterceptor[] {
+    return this.interceptors.items;
+  }
+
+  /** Adds an interceptor for hits on the hero (shield, armour buff). Returns a disposer. */
+  addDamageInterceptor(interceptor: DamageInterceptor): Disposer {
+    return this.interceptors.add(interceptor);
+  }
 
   /** Called by the damage pipeline after the interceptors. Returns true when this knocked the hero out. */
   applyDamage(info: DamageInfo): boolean {
@@ -139,11 +156,14 @@ export class Player implements Combatant, CameraFollowTarget {
       this.controller.setMovementLocked('defeated', true);
       this.playAction('knockDown');
       this.ctx.events.emit('playerDefeated', { byId: info.attacker?.id ?? null });
-    } else if (info.knockdown) {
+    } else {
+      // Hurt reaction: the swing in progress is lost, the hero staggers for a moment and then has
+      // a short mercy window so a crowd cannot chain hits.
+      const balance = this.ctx.config.balance;
       this.combat.cancel();
-      this.playAction('knockDown', { lockMovement: true, duration: 0.7 });
-    } else if (!this.actionAnim) {
-      this.playAction('hit');
+      this.controller.setInvulnerable(balance.playerMercyInvulnerability);
+      if (info.knockdown) this.playAction('knockDown', { lockMovement: true, duration: 0.7 });
+      else this.playAction('hit', { lockMovement: true, duration: balance.playerHurtStagger });
     }
     return defeated;
   }
@@ -165,6 +185,7 @@ export class Player implements Combatant, CameraFollowTarget {
       owner: this,
     });
     this.controller.attach(level.collision, this.body);
+    this.ctx.damage.registerTarget(this);
     this.teleport(x, z, facing);
     this.rig.root.visible = true;
     this.ctx.events.emit('playerSpawned', { x, z, facing });
@@ -173,6 +194,7 @@ export class Player implements Combatant, CameraFollowTarget {
   /** Removes the hero's body from the current floor (the rig stays in the scene, hidden). */
   despawn(): void {
     if (this.level && this.body) this.level.collision.removeBody(this.body);
+    this.ctx.damage.unregisterTarget(this);
     this.body = null;
     this.level = null;
     this.controller.attach(null, null);
@@ -196,16 +218,27 @@ export class Player implements Combatant, CameraFollowTarget {
     this.rig.root.rotation.y = this.controller.facing;
   }
 
-  /** Fresh hero for a new run or after a knock-out: full bars, standing, unlocked. */
-  revive(): void {
+  /**
+   * Fresh hero for a new run or after a knock-out: full bars, standing, unlocked. With
+   * `keepVitals` the bars stay as they are (carried from floor to floor); a hero without health
+   * is still stood up with full bars.
+   */
+  revive(keepVitals = false): void {
+    const wasDown = this.defeated || !this.stats.alive;
     this.defeated = false;
-    this.stats.refill();
+    if (!keepVitals || wasDown) this.stats.refill();
     this.controller.reset();
     this.actionAnim = null;
     this.actionLeft = 0;
     this.actionLocksMovement = false;
+    this.animFreeze = 0;
     this.rig.play('idle', { fade: 0 });
     this.stats.flush();
+  }
+
+  /** Holds the body animation still for a moment (hit-stop). Simulation time, so it is deterministic. */
+  freezeAnimation(seconds: number): void {
+    this.animFreeze = Math.max(this.animFreeze, seconds);
   }
 
   /** Shows the visor on the hero's head; `glow` is the lens brightness (0 = dark lens). */
@@ -259,7 +292,9 @@ export class Player implements Combatant, CameraFollowTarget {
     this.combat.update(dt);
     this.visor.update(dt);
 
-    if (this.actionAnim && !this.defeated) {
+    if (this.animFreeze > 0) {
+      this.animFreeze = Math.max(0, this.animFreeze - dt);
+    } else if (this.actionAnim && !this.defeated) {
       this.actionLeft -= dt;
       if (this.actionLeft <= 0) this.cancelAction();
     }
@@ -310,7 +345,16 @@ export class Player implements Combatant, CameraFollowTarget {
     this.leanRoll += ((moving ? Math.max(-0.16, Math.min(0.16, -c.turnRate * 0.018)) : 0) - this.leanRoll) * k;
     this.leanPitch += ((c.isSprinting ? 0.04 : 0) - this.leanPitch) * k;
     this.rig.setLean(this.leanRoll, this.leanPitch);
-    this.rig.update(visualDt);
+    this.rig.update(this.animFreeze > 0 ? 0 : visualDt);
+
+    // Footsteps follow the stride of the run cycle.
+    const stride = Math.floor(this.rig.stridePhase / Math.PI);
+    if (stride !== this.lastStride) {
+      this.lastStride = stride;
+      if (visualDt > 0 && !this.actionAnim && !c.isDashing && c.speed > 1.5) {
+        this.ctx.services.audio.play('player.step', c.isSprinting ? STEP_SPRINT : STEP_RUN);
+      }
+    }
 
     this.ctx.camera.setFovKick(c.isDashing ? 5 : c.isSprinting ? 2.5 : 0);
   }
@@ -321,6 +365,9 @@ export class Player implements Combatant, CameraFollowTarget {
     this.rig.dispose();
   }
 }
+
+const STEP_RUN = Object.freeze({ volume: 0.7, pitchJitter: 0.08 });
+const STEP_SPRINT = Object.freeze({ volume: 1, pitchJitter: 0.08 });
 
 /** Colour used for the hero's hit flash and UI accents elsewhere. */
 export const HERO_ACCENT = PALETTE.shirtBlue;

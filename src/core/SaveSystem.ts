@@ -13,7 +13,8 @@ export const SAVE_KEY = 'free-teller.save.v1';
 
 export type QualityPreset = 'low' | 'medium' | 'high';
 
-export interface SettingsData {
+/** The settings the foundation itself owns. */
+export interface CoreSettingsData {
   lang: Lang;
   /** 'auto' picks a preset from the detected GPU at boot. */
   quality: QualityPreset | 'auto';
@@ -29,6 +30,14 @@ export interface SettingsData {
   pointerLock: boolean;
   showFps: boolean;
 }
+
+/**
+ * The stored settings. Another module adds its own by declaration merging plus a descriptor in
+ * src/configs/settings/ (see SettingsSchema.ts); such keys are saved and loaded like the core ones.
+ * A merged key has no entry in the stored object until the player changes it: read it through
+ * ctx.settings.get(), which answers with the descriptor's default.
+ */
+export interface SettingsData extends CoreSettingsData {}
 
 export interface ProfileData {
   level: number;
@@ -73,7 +82,7 @@ export interface SaveData {
 }
 
 export function defaultSettings(): SettingsData {
-  return {
+  const core: CoreSettingsData = {
     lang: DEFAULT_LANG,
     quality: 'auto',
     reduceFlashing: false,
@@ -85,6 +94,9 @@ export function defaultSettings(): SettingsData {
     pointerLock: false,
     showFps: false,
   };
+  // Keys that other modules merge into SettingsData are deliberately absent: their defaults live in
+  // their descriptors, so adding a setting never requires an edit here.
+  return core as SettingsData;
 }
 
 export function defaultProfile(): ProfileData {
@@ -232,7 +244,22 @@ export class LocalStorageSaveSystem implements ISaveSystem {
     const raw = this.read();
     if (raw) {
       const parsed = this.parse(raw);
-      if (parsed) mergeKnown(fresh, parsed);
+      if (parsed) {
+        mergeKnown(fresh, parsed);
+        // Settings added by other modules are not in the defaults: keep their plain values as saved
+        // (the Settings class checks them against their descriptors).
+        const saved = parsed.settings;
+        if (isRecord(saved)) {
+          const settings = fresh.settings as unknown as Record<string, unknown>;
+          for (const key of Object.keys(saved)) {
+            if (key in settings || key === '__proto__') continue;
+            const value = saved[key];
+            if (typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) {
+              settings[key] = value;
+            }
+          }
+        }
+      }
     }
     this.sanitize(fresh);
     this._data = fresh;
@@ -327,6 +354,8 @@ export class LocalStorageSaveSystem implements ISaveSystem {
     p.karmaMultiplier = Math.min(3, Math.max(1, p.karmaMultiplier));
     p.day = Math.max(1, Math.floor(p.day));
     p.floorIndex = Math.max(0, Math.floor(p.floorIndex));
+    p.totalScore = Math.max(0, Math.floor(p.totalScore));
+    p.bestCombo = Math.max(0, Math.floor(p.bestCombo));
     const s = data.settings;
     if (s.lang !== 'ru' && s.lang !== 'en' && s.lang !== 'uz') s.lang = DEFAULT_LANG;
     if (s.quality !== 'low' && s.quality !== 'medium' && s.quality !== 'high' && s.quality !== 'auto') s.quality = 'auto';

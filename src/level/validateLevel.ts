@@ -5,9 +5,20 @@ import type { Level } from './Level';
 /**
  * Checks a built floor for data mistakes that would otherwise show up as broken gameplay:
  * unknown ids, spawn points inside furniture, unreachable patrol points and exits.
+ *
+ * Rules: spawn points, patrol points, enemy entries, exits and vent entrances must be walkable nav
+ * cells reachable from the player spawn; colleagues (and their cower points) must stand clear of
+ * colliders with a reachable walkable cell within 2 m; interactables need such a cell within 2 m.
+ * Waves must name existing entries and patrol routes and, when `options.enemyTypes` is given
+ * (pass ctx.registries.enemies), registered enemy types.
  * Returns human-readable problems (empty = fine). The unit tests run it for every floor.
  */
-export function validateLevel(level: Level): string[] {
+export interface ValidateLevelOptions {
+  /** The known enemy type ids (anything with has(id): a Registry, a Set). Omit to skip the check. */
+  enemyTypes?: { has(id: string): boolean };
+}
+
+export function validateLevel(level: Level, options: ValidateLevelOptions = {}): string[] {
   const def: FloorDefinition = level.def;
   const problems: string[] = [];
   const nav = level.nav;
@@ -56,9 +67,20 @@ export function validateLevel(level: Level): string[] {
     if (inBounds(e.outside.x, e.outside.z)) say(`enemy entry "${e.id}": the outside point must lie outside the floor bounds`);
     if (e.doorId && !level.getDoor(e.doorId)) say(`enemy entry "${e.id}" refers to the unknown door "${e.doorId}"`);
   }
+  /**
+   * A place where a colleague stands (possibly in a nook behind a counter that is too narrow for
+   * the nav grid): not inside furniture, with a reachable walkable cell close by for the hero.
+   */
+  const standable = (what: string, x: number, z: number): void => {
+    if (!inBounds(x, z)) return say(`${what} ${fmt(x, z)} is outside the floor bounds`);
+    if (world.circleBlocked(x, z, 0.3, CollisionLayer.Move)) return say(`${what} ${fmt(x, z)} is inside an obstacle`);
+    const p = nav.nearestWalkable(x, z, 2);
+    if (!p) say(`${what} ${fmt(x, z)} has no walkable spot within 2 m`);
+    else if (!nav.findPath(start.x, start.z, p.x, p.z)) say(`${what} ${fmt(x, z)} cannot be reached from the player spawn`);
+  };
   for (const h of def.hostages) {
-    reachable(`hostage "${h.id}"`, h.x, h.z);
-    if (h.cower) reachable(`hostage "${h.id}" cower point`, h.cower.x, h.cower.z);
+    standable(`hostage "${h.id}"`, h.x, h.z);
+    if (h.cower) standable(`hostage "${h.id}" cower point`, h.cower.x, h.cower.z);
   }
   for (const exit of def.exits) {
     reachable(`exit "${exit.id}"`, exit.x, exit.z);
@@ -69,7 +91,8 @@ export function validateLevel(level: Level): string[] {
     for (const e of vent.entrances) reachable(`vent entrance "${e.id}"`, e.x, e.z);
   }
   for (const it of def.interactables) {
-    if (level.interactables.length > 0 && !level.getInteractable(it.id)) say(`interactable "${it.id}" was not created`);
+    // An optional placement is left out while its kind is not registered; that is not a defect.
+    if (!it.optional && level.interactables.length > 0 && !level.getInteractable(it.id)) say(`interactable "${it.id}" was not created`);
     // Somewhere within reach of the interaction point the hero must be able to stand.
     const p = nav.nearestWalkable(it.x, it.z, 2);
     if (!p) say(`interactable "${it.id}" ${fmt(it.x, it.z)} has no walkable spot within 2 m`);
@@ -84,6 +107,7 @@ export function validateLevel(level: Level): string[] {
       if (g.entry !== 'any' && !entries.has(g.entry)) say(`wave "${wave.id}" uses the unknown entry "${g.entry}"`);
       if (g.patrolRoute && !routes.has(g.patrolRoute)) say(`wave "${wave.id}" uses the unknown patrol route "${g.patrolRoute}"`);
       if (!(g.count > 0)) say(`wave "${wave.id}" has a group of "${g.enemyType}" with count ${g.count}`);
+      if (options.enemyTypes && !options.enemyTypes.has(g.enemyType)) say(`wave "${wave.id}" uses the unknown enemy type "${g.enemyType}"`);
     }
   }
   if (def.waves.length > 0 && def.enemyEntries.length === 0) say('has waves but no enemy entries');

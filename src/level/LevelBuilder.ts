@@ -459,7 +459,11 @@ export class LevelBuilder {
 
     if (deps.ctx) {
       for (const placement of def.interactables) {
-        const kind = deps.interactables.require(placement.kind);
+        const kind = placement.optional ? deps.interactables.get(placement.kind) : deps.interactables.require(placement.kind);
+        if (!kind) {
+          console.warn(`[Level] floor "${def.id}": interactable kind "${placement.kind}" (placement "${placement.id}") is not registered; skipped.`);
+          continue;
+        }
         level.addInteractable(kind.create(placement, deps.ctx, level));
       }
     }

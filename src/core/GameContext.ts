@@ -19,17 +19,19 @@ import type { MaterialLibrary } from '../render/materials';
 import type { RenderSystem } from '../render/Renderer';
 import type { TweenRunner } from '../render/Tween';
 import type { HudWidgetDefinition, UIRoot, UIScreenDefinition } from '../ui/UIRoot';
-import type { IEnemyManager, IWaveManager } from './contracts';
-import { NullEnemyManager, NullWaveManager } from './contracts';
+import type { IEnemyManager, IFlowDirector, IProjectileSystem, IScoreManager, IWaveManager } from './contracts';
+import { NullEnemyManager, NullFlowDirector, NullProjectileSystem, NullScoreManager, NullWaveManager } from './contracts';
 import type { DamageSystem } from './Damage';
 import type { EventBus } from './EventBus';
 import type { GameStateManager } from './GameStateManager';
 import type { InputManager } from './Input';
+import type { ILeaderboard } from './Leaderboard';
 import type { Loc } from './Loc';
 import type { Registry } from './Registry';
 import type { Rng } from './Rng';
 import type { ISaveSystem } from './SaveSystem';
 import type { Settings } from './Settings';
+import type { SettingDescriptor } from './SettingsSchema';
 import type { SystemManager } from './Systems';
 import { NullARMarkers, NullAudio, NullVfx, NullVisorFX, type IARMarkers, type IAudio, type IVfx, type IVisorFX } from './services';
 import type { Vec3 } from './types';
@@ -47,7 +49,11 @@ export interface ServiceMap {
   visorFx: IVisorFX;
   arMarkers: IARMarkers;
   enemies: IEnemyManager;
+  projectiles: IProjectileSystem;
   waves: IWaveManager;
+  score: IScoreManager;
+  flow: IFlowDirector;
+  leaderboard: ILeaderboard;
 }
 
 /**
@@ -61,7 +67,10 @@ export class Services {
     visorFx: new NullVisorFX(),
     arMarkers: new NullARMarkers(),
     enemies: new NullEnemyManager(),
+    projectiles: new NullProjectileSystem(),
     waves: new NullWaveManager(),
+    score: new NullScoreManager(),
+    flow: new NullFlowDirector(),
   };
 
   get audio(): IAudio {
@@ -79,8 +88,20 @@ export class Services {
   get enemies(): IEnemyManager {
     return this.impl.enemies as IEnemyManager;
   }
+  get projectiles(): IProjectileSystem {
+    return this.impl.projectiles as IProjectileSystem;
+  }
   get waves(): IWaveManager {
     return this.impl.waves as IWaveManager;
+  }
+  get score(): IScoreManager {
+    return this.impl.score as IScoreManager;
+  }
+  get flow(): IFlowDirector {
+    return this.impl.flow as IFlowDirector;
+  }
+  get leaderboard(): ILeaderboard {
+    return this.impl.leaderboard as ILeaderboard;
   }
 
   /** Installs (or replaces) an implementation. The previous one is disposed if it has dispose(). */
@@ -125,6 +146,8 @@ export interface Registries {
   readonly screens: Registry<UIScreenDefinition>;
   /** src/ui/hud/*.ts */
   readonly hudWidgets: Registry<HudWidgetDefinition>;
+  /** src/configs/settings/*.ts */
+  readonly settings: Registry<SettingDescriptor>;
 }
 
 export interface GameConfig {
@@ -151,19 +174,23 @@ export interface GameTime {
 }
 
 /**
- * State of the current run. Flow/score modules add their own fields by declaration merging:
+ * State of the current run. Flow/score modules add their own fields by declaration merging and
+ * give them their first value in their plugin's install():
  *   declare module '../core/GameContext' { interface RunState { rescued: number } }
+ *   install(ctx) { ctx.run.rescued = 0; }
  */
 export interface RunState {
   /** 1-based day (the four floors repeat every day with stronger waves). */
   day: number;
-  /** Floor being played, null in the main menu. */
+  /** The loaded floor (behind the main menu: the backdrop floor); null while no floor is loaded. */
   floorId: string | null;
   /** 1.0..3.0, see balance.actionScore. */
   karmaMultiplier: number;
   score: number;
   /** Simulated seconds spent on the current floor. */
   floorTime: number;
+  /** Position of the current floor in the play order (registries.floors.all()), 0-based. */
+  floorIndex: number;
 }
 
 /** Hooks other modules give to the window.__FT__ debug API. */
@@ -174,13 +201,34 @@ export interface DebugHooks {
   readonly commands: Map<string, (...args: unknown[]) => unknown>;
 }
 
+export interface StartRunOptions {
+  floorId?: string;
+  state?: 'ActionMode' | 'BankRoutine';
+  /**
+   * True: a new run. Score 0, karma back to 1, day 1 (or `day`). False (default): the run goes on -
+   * score, karma and day stay as they are (next floor, restart).
+   */
+  newGame?: boolean;
+  /** Sets ctx.run.day (a continued save, the next day). */
+  day?: number;
+  /** True: the hero keeps his health, stamina and visor charge instead of being refilled (floor to floor). */
+  keepVitals?: boolean;
+  /** True: gadget charges, cooldowns and meters are kept instead of being reset (floor to floor). */
+  keepGadgets?: boolean;
+}
+
 /** What Game exposes to the rest of the code (flow control). */
 export interface IGame {
   /** Loads a floor (unloading the current one), places the hero at its spawn. */
   loadFloor(floorId: string): Level;
   unloadFloor(): void;
-  /** Starts a run on a floor and enters ActionMode. Default floor: the first in play order. */
-  startRun(options?: { floorId?: string; state?: 'ActionMode' | 'BankRoutine'; newGame?: boolean }): void;
+  /**
+   * Starts a run on a floor (default: the first in play order) and enters `state` (default
+   * ActionMode). The floor is rebuilt unless it is already loaded and untouched.
+   */
+  startRun(options?: StartRunOptions): void;
+  /** Wipes the saved career (level, XP, upgrades, currency, items, day) and applies the fresh profile. */
+  resetCareer(): void;
   /** Back to the main menu (keeps the floor as a backdrop). */
   returnToMenu(): void;
   /** Runs the simulation synchronously for `seconds` (no rendering). Returns the steps run. */
@@ -190,6 +238,10 @@ export interface IGame {
   /** Stops/starts feeding real time into the simulation (debug). */
   setRealtimePaused(paused: boolean): void;
   readonly realtimePaused: boolean;
+  /** Copies the hero's progress (level, XP, upgrades, items, gadgets) into the save and writes it. */
+  persistProfile(): void;
+  /** Applies the saved profile to the hero (after loading or resetting a save). */
+  applyProfile(): void;
 }
 
 /**

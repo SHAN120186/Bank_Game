@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Rng } from '../core/Rng';
+import { materialDefinitions } from './materialDefs';
 
 /**
  * Shared palette and material library.
@@ -17,7 +18,7 @@ export const PALETTE = {
   // architecture
   marbleCream: 0xece2cc,
   marbleWarm: 0xf1e8d6,
-  marbleFloorLight: 0xdccfb6,
+  marbleFloorLight: 0xcfc2a8,
   marbleFloorDark: 0x4a4038,
   marbleDark: 0x2e2a27,
   plaster: 0xf2eadb,
@@ -47,6 +48,7 @@ export const PALETTE = {
   // light and screens
   lampWarm: 0xffd9a0,
   daylight: 0xfff1d6,
+  sunWarm: 0xffe2b0,
   screenBlue: 0x9fd8ff,
   liftAmber: 0xffb347,
   // AR layer (only visible through the visor)
@@ -67,13 +69,19 @@ export const PALETTE = {
   tieNavy: 0x16223f,
   trousersCharcoal: 0x2f3238,
   shoeBlack: 0x18181a,
-  coverallGrey: 0x7c8086,
-  coverallDark: 0x54585e,
+  /** Auditor suit: charcoal, so the figure reads against the cream lobby and the pale hero. */
+  coverallGrey: 0x353a42,
+  coverallDark: 0x1f2227,
+  /** The one saturated accent on an Auditor (armband, hood stripe). */
+  auditorBand: 0xff5a1f,
   maskWhite: 0xf2efe6,
 } as const;
 export type PaletteColor = keyof typeof PALETTE;
 
-/** Built-in material ids. Other modules may register more with MaterialLibrary.register(). */
+/**
+ * Built-in material ids; any other string is accepted too. New materials come from
+ * `src/level/materials/*.ts` (see materialDefs.ts) or MaterialLibrary.register().
+ */
 export type MaterialId =
   | 'marbleWall'
   | 'marbleColumn'
@@ -128,7 +136,7 @@ export interface MaterialInfo {
   unlit: boolean;
 }
 
-type TextureId = 'marble' | 'marbleWarm' | 'floorTiles' | 'wood' | 'woodMid' | 'radial' | 'shaft' | 'sky' | 'rug';
+export type TextureId = 'marble' | 'marbleWarm' | 'floorTiles' | 'wood' | 'woodMid' | 'radial' | 'shaft' | 'sky' | 'rug';
 
 function hex(color: number): string {
   return `#${color.toString(16).padStart(6, '0')}`;
@@ -387,6 +395,10 @@ export class MaterialLibrary {
 
   constructor() {
     this.registerBuiltIns();
+    // Content materials (src/level/materials/*.ts); an id that matches a built-in replaces it.
+    for (const def of materialDefinitions().all()) {
+      this.register(def.id, () => def.create(this), { uvScale: def.uvScale, transparent: def.transparent, unlit: def.unlit });
+    }
   }
 
   /** Registers a custom material; the factory runs on first use. */
@@ -452,7 +464,8 @@ export class MaterialLibrary {
     this.textures.clear();
   }
 
-  private texture(id: TextureId): THREE.Texture | null {
+  /** A shared procedural texture (null without a DOM). Owned by the library; do not dispose it. */
+  texture(id: TextureId): THREE.Texture | null {
     if (!this.textures.has(id)) this.textures.set(id, buildTexture(id));
     return this.textures.get(id) ?? null;
   }
@@ -517,7 +530,8 @@ export class MaterialLibrary {
     const P = PALETTE;
     this.std('marbleWall', { color: P.marbleCream, roughness: 0.42, metalness: 0 }, { texture: 'marble', uvScale: 2.4 });
     this.std('marbleColumn', { color: P.marbleWarm, roughness: 0.34, metalness: 0 }, { texture: 'marbleWarm', uvScale: 1.6 });
-    this.std('marbleFloor', { color: P.marbleFloorLight, roughness: 0.2, metalness: 0 }, { texture: 'floorTiles', uvScale: 3 });
+    // Polished, but not a mirror: at roughness 0.2 the sun glint by the windows burnt the tile pattern out.
+    this.std('marbleFloor', { color: P.marbleFloorLight, roughness: 0.32, metalness: 0 }, { texture: 'floorTiles', uvScale: 3 });
     this.std('marbleDark', { color: P.marbleDark, roughness: 0.28, metalness: 0 });
     this.std('plaster', { color: P.plaster, roughness: 0.92, metalness: 0 });
     this.std('ceiling', { color: P.ceiling, roughness: 0.95, metalness: 0 });
@@ -563,8 +577,9 @@ export class MaterialLibrary {
       transparent: false,
       unlit: true,
     }));
-    this.additive('lightShaft', P.daylight, 0.045, 'shaft');
-    this.additive('lightPool', P.lampWarm, 0.22, 'radial');
-    this.additive('sunPatch', P.daylight, 0.14, 'radial');
+    this.additive('lightShaft', P.daylight, 0.03, 'shaft');
+    // Kept low: an additive pool over cream marble clips to white long before it looks bright.
+    this.additive('lightPool', P.lampWarm, 0.13, 'radial');
+    this.additive('sunPatch', P.sunWarm, 0.06, 'radial');
   }
 }

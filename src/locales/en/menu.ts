@@ -1,8 +1,10 @@
 export default {
   subtitle: 'A bank teller, an AR visor and one very long shift.',
   play: 'Play',
+  continueShift: 'Continue shift',
+  touchHint: 'Left stick to move · swipe the screen to look · buttons on the right: hit, heavy hit, dash, visor and interact',
   language: 'Language',
-  controlsHint: 'WASD move · Shift sprint · Space dash · E interact · Q visor · drag the mouse to look · Esc pause',
+  controlsHint: 'WASD move · Shift sprint · Space dash · J or left click hit · K or right click heavy hit · Q visor · E interact · drag the mouse to look · Esc pause',
   paused: 'Paused',
   resume: 'Resume',
   restart: 'Restart',

@@ -1,6 +1,6 @@
 export default {
   generic: 'Ishlatish',
-  coffee: 'Qahva ichish',
+  coffee: 'Qahva olish',
   coffeeFull: 'Hozircha qahva kerak emas',
   lift: 'Liftni chaqirish',
   liftLocked: 'Lift bloklangan',

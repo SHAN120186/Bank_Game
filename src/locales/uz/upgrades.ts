@@ -1,7 +1,7 @@
 export default {
   branch: {
-    employee: { name: 'Xodim', desc: 'Aleksning sogʻligʻi, chidamliligi va usullari.' },
-    visor: { name: 'Vizor', desc: 'AR-vizorning energiyasi, tahlili va imkoniyatlari.' },
-    security: { name: 'Xavfsizlik', desc: 'Gadjetlar va bankning xavfsizlik tizimlari.' },
+    employee: { name: 'Oy xodimi', desc: 'Karma va qahvadan keladigan kuchaytirishlar.' },
+    visor: { name: 'Koʻzoynak 2.0', desc: 'AR-qobiliyatlar va kritik zarbalar.' },
+    security: { name: 'Xavfsizlik xizmati', desc: 'Jangovar usullar va qalqonlar.' },
   },
 };

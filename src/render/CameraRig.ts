@@ -10,6 +10,13 @@ import { CollisionLayer, createRayHit, type CollisionWorld } from '../level/Coll
  *   the yaw eases behind the hero's facing (gently, never fights the player).
  * - Never clips through walls: a padded 3D ray from the hero's head to the wanted camera position
  *   pulls the camera in when something is in between; it snaps in at once and eases back out.
+ *   When a wall leaves less than `squeezeDistance`, the camera also rises and looks down over
+ *   the hero instead of sitting on his back.
+ * - Combat framing: while setCombatFocus() names an opponent, the camera looks down more steeply,
+ *   moves over the hero's shoulder and looks a little towards the opponent, so the enemy being
+ *   hit, the floor telegraph and a knocked-out body are not hidden behind the hero.
+ * - Portrait screens: farther back, steeper, with the hero above the middle of the screen (the
+ *   lower part belongs to the touch controls).
  * - Deterministic: the logical state is advanced in fixedUpdate(); frameUpdate() only
  *   interpolates between the last two simulation states and adds screen shake.
  *
@@ -47,6 +54,30 @@ export interface CameraRigConfig {
   collisionPadding: number;
   /** How fast the camera eases back out after being pushed in (1/s). */
   pullOutSharpness: number;
+  /** Combat framing: the least pitch while an opponent is near, radians. */
+  combatPitch: number;
+  /** Combat framing: sideways shift of the view over the hero's right shoulder, metres. */
+  combatShoulder: number;
+  /** Combat framing: how far the look-at point may move from the hero towards the opponent, metres. */
+  combatLookAhead: number;
+  /** Combat framing: an opponent within this distance of the hero switches it on, metres. */
+  combatRadius: number;
+  /** Combat framing: blend speed in and out (1/s). */
+  combatBlendRate: number;
+  /** Below this wall-limited distance the camera starts to rise over the hero, metres. */
+  squeezeDistance: number;
+  /** The pitch it rises to when fully squeezed, radians, and how much the pivot is raised, metres. */
+  squeezePitch: number;
+  squeezeLift: number;
+  /** Under this distance the followed character starts to fade, so he never blocks the view. */
+  fadeDistance: number;
+  /** At this distance (and closer) the character is at `fadeOpacity`. */
+  fadeNear: number;
+  fadeOpacity: number;
+  /** Portrait screens: extra distance (share of the distance), the least pitch, and how far below the hero's chest the camera aims (metres). */
+  portraitDistance: number;
+  portraitPitch: number;
+  portraitDrop: number;
 }
 
 export const DEFAULT_CAMERA_CONFIG: Readonly<CameraRigConfig> = Object.freeze({
@@ -63,6 +94,20 @@ export const DEFAULT_CAMERA_CONFIG: Readonly<CameraRigConfig> = Object.freeze({
   autoAlignRate: 1.1,
   collisionPadding: 0.28,
   pullOutSharpness: 5,
+  combatPitch: 0.62,
+  combatShoulder: 0.75,
+  combatLookAhead: 1.5,
+  combatRadius: 6,
+  combatBlendRate: 2.5,
+  squeezeDistance: 2.6,
+  squeezePitch: 0.95,
+  squeezeLift: 0.45,
+  fadeDistance: 1.6,
+  fadeNear: 0.8,
+  fadeOpacity: 0.3,
+  portraitDistance: 0.28,
+  portraitPitch: 0.6,
+  portraitDrop: 1.0,
 });
 
 export type CameraMode = 'follow' | 'orbit' | 'fixed';
@@ -97,6 +142,11 @@ export class CameraRig {
   private pivotZ = 0;
   private currentDistance: number;
   private sinceLook = 99;
+  private focus: { x: number; z: number } | null = null;
+  private combatBlend = 0;
+  private squeeze = 0;
+  private aheadX = 0;
+  private aheadZ = 0;
   private readonly prev: CameraState = { px: 0, py: 5, pz: 8, tx: 0, ty: 1, tz: 0 };
   private readonly curr: CameraState = { px: 0, py: 5, pz: 8, tx: 0, ty: 1, tz: 0 };
   private snapNext = true;
@@ -126,10 +176,14 @@ export class CameraRig {
 
   // ---- setup ---------------------------------------------------------------------------------
 
-  /** The collision world used to keep the camera out of walls, and the ceiling height. */
-  setWorld(world: CollisionWorld | null, ceilingHeight = Infinity): void {
+  /**
+   * The collision world used to keep the camera out of walls, the ceiling height and, optionally,
+   * the height the camera must stay under (FloorSurfaces.cameraHeight: lamps, hanging signs).
+   */
+  setWorld(world: CollisionWorld | null, ceilingHeight = Infinity, maxHeight = Infinity): void {
     this.world = world;
-    this.ceiling = ceilingHeight;
+    // The camera keeps 0.35 m under the ceiling and under whatever the floor says hangs from it.
+    this.ceiling = Math.min(ceilingHeight - 0.35, maxHeight);
   }
 
   /** Follows a target (the hero). The camera snaps to it on the next update. */
@@ -170,6 +224,36 @@ export class CameraRig {
     // Narrow (portrait) screens get a wider vertical field of view so the hero keeps some room.
     this.camera.fov = aspect < 1 ? Math.min(78, this.config.fov + (1 - aspect) * 40) : this.config.fov;
     this.camera.updateProjectionMatrix();
+  }
+
+  /**
+   * Combat framing: the opponent the view should keep visible (the hero's target, else the
+   * nearest enemy within config.combatRadius), or null when nobody is near. Call once per step.
+   */
+  setCombatFocus(point: { x: number; z: number } | null): void {
+    this.focus = point;
+  }
+
+  /**
+   * Opacity the followed character should be drawn with: 1 at a normal distance, fading towards
+   * config.fadeOpacity when a wall leaves the camera only a step behind him.
+   */
+  get subjectOpacity(): number {
+    if (this.mode !== 'follow') return 1;
+    const cfg = this.config;
+    const k = clamp((this.currentDistance - cfg.fadeNear) / Math.max(1e-3, cfg.fadeDistance - cfg.fadeNear), 0, 1);
+    return cfg.fadeOpacity + (1 - cfg.fadeOpacity) * k;
+  }
+
+  /** 0..1: how much of the combat framing is applied right now. */
+  get combatFraming(): number {
+    return this.combatBlend;
+  }
+
+  /** 0..1 on portrait screens (0 = landscape, 1 = aspect 0.5 or narrower). */
+  private get portrait(): number {
+    const aspect = this.camera.aspect;
+    return aspect < 1 ? clamp((1 - aspect) / 0.5, 0, 1) : 0;
   }
 
   /** Jumps to the wanted position without smoothing (teleports, floor load). */
@@ -241,38 +325,109 @@ export class CameraRig {
       this.pivotZ = lerp(this.pivotZ, t.z, k);
     }
 
-    const pivotY = cfg.targetHeight;
-    const cp = Math.cos(this.pitch);
-    const sp = Math.sin(this.pitch);
-    // Unit vector from the pivot towards the camera.
-    const dx = -Math.sin(this.yaw) * cp;
-    const dy = sp;
-    const dz = -Math.cos(this.yaw) * cp;
-
-    let allowed = this.distance;
-    if (dy > 1e-4 && Number.isFinite(this.ceiling)) {
-      allowed = Math.min(allowed, Math.max(0.6, (this.ceiling - 0.35 - pivotY) / dy));
+    // ---- combat framing: blend in while an opponent is near ----
+    const focus = this.focus;
+    const wantBlend = focus ? 1 : 0;
+    if (this.snapNext) this.combatBlend = wantBlend;
+    else if (this.combatBlend !== wantBlend) {
+      const step = cfg.combatBlendRate * dt;
+      this.combatBlend = wantBlend > this.combatBlend ? Math.min(wantBlend, this.combatBlend + step) : Math.max(wantBlend, this.combatBlend - step);
     }
-    if (this.world) {
-      const pad = cfg.collisionPadding;
-      if (this.world.raycast3(this.pivotX, pivotY, this.pivotZ, dx, dy, dz, allowed + pad, CollisionLayer.Camera, hit, pad)) {
-        allowed = Math.max(0.6, Math.min(allowed, hit.distance - 0.05));
+    // Smoothstep: no visible start or stop of the move.
+    const blend = this.combatBlend * this.combatBlend * (3 - 2 * this.combatBlend);
+    let aheadX = 0;
+    let aheadZ = 0;
+    if (focus) {
+      aheadX = (focus.x - t.x) * 0.5;
+      aheadZ = (focus.z - t.z) * 0.5;
+      const len = Math.hypot(aheadX, aheadZ);
+      if (len > cfg.combatLookAhead) {
+        aheadX *= cfg.combatLookAhead / len;
+        aheadZ *= cfg.combatLookAhead / len;
       }
     }
+    if (this.snapNext) {
+      this.aheadX = aheadX;
+      this.aheadZ = aheadZ;
+    } else {
+      const k = damp(5, dt);
+      this.aheadX = lerp(this.aheadX, aheadX, k);
+      this.aheadZ = lerp(this.aheadZ, aheadZ, k);
+    }
+
+    const portrait = this.portrait;
+    const wanted = this.distance * (1 + cfg.portraitDistance * portrait);
+    let pitch = this.pitch;
+    pitch += Math.max(0, cfg.combatPitch - pitch) * blend;
+    pitch += Math.max(0, cfg.portraitPitch - pitch) * portrait;
+    if (portrait > 0 && Number.isFinite(this.ceiling)) {
+      // A tall screen is narrow: seeing the flanks needs distance more than it needs a steep
+      // view. Where the room is too low for both, the automatic rise gives way (never below
+      // the player's own pitch) and the camera keeps its distance.
+      const fits = Math.asin(clamp((this.ceiling - cfg.targetHeight) / Math.max(0.1, wanted), 0, 1));
+      const relaxed = Math.max(this.pitch, Math.min(pitch, fits));
+      pitch += (relaxed - pitch) * portrait;
+    }
+
+    // The camera's right-hand side on the floor plane, and the point it orbits.
+    const rightX = -Math.cos(this.yaw);
+    const rightZ = Math.sin(this.yaw);
+    const shoulder = cfg.combatShoulder * blend;
+    const pivotX = this.pivotX + rightX * shoulder;
+    const pivotZ = this.pivotZ + rightZ * shoulder;
+
+    // First pass at the wanted pitch tells how much room the walls leave.
+    let pivotY = cfg.targetHeight;
+    let room = this.room(pivotX, pivotY, pivotZ, pitch, wanted);
+    const squeezeWanted = clamp((cfg.squeezeDistance - room) / Math.max(0.1, cfg.squeezeDistance - 1), 0, 1);
+    this.squeeze = this.snapNext ? squeezeWanted : lerp(this.squeeze, squeezeWanted, damp(6, dt));
+    if (this.squeeze > 0.01) {
+      // Pressed against a wall: rise and look down over the hero rather than fill the frame with his back.
+      pitch += Math.max(0, cfg.squeezePitch - pitch) * this.squeeze;
+      pivotY += cfg.squeezeLift * this.squeeze;
+      room = this.room(pivotX, pivotY, pivotZ, pitch, wanted);
+    }
+    const allowed = room;
     if (this.snapNext || allowed < this.currentDistance) this.currentDistance = allowed;
     else this.currentDistance = lerp(this.currentDistance, allowed, damp(cfg.pullOutSharpness, dt));
 
+    const cp = Math.cos(pitch);
+    // Unit vector from the pivot towards the camera.
+    const dx = -Math.sin(this.yaw) * cp;
+    const dy = Math.sin(pitch);
+    const dz = -Math.cos(this.yaw) * cp;
+
     Object.assign(this.prev, this.curr);
-    this.curr.px = this.pivotX + dx * this.currentDistance;
+    this.curr.px = pivotX + dx * this.currentDistance;
     this.curr.py = pivotY + dy * this.currentDistance;
-    this.curr.pz = this.pivotZ + dz * this.currentDistance;
-    this.curr.tx = this.pivotX;
-    this.curr.ty = pivotY;
-    this.curr.tz = this.pivotZ;
+    this.curr.pz = pivotZ + dz * this.currentDistance;
+    this.curr.tx = pivotX + this.aheadX * blend;
+    // Portrait: aim below the hero's chest, so he stands above the middle of the screen.
+    this.curr.ty = pivotY - cfg.portraitDrop * portrait;
+    this.curr.tz = pivotZ + this.aheadZ * blend;
     if (this.snapNext) {
       Object.assign(this.prev, this.curr);
       this.snapNext = false;
     }
+  }
+
+  /** How far the camera may sit from the pivot at `pitch` before the ceiling or a wall stops it. */
+  private room(pivotX: number, pivotY: number, pivotZ: number, pitch: number, wanted: number): number {
+    const cp = Math.cos(pitch);
+    const dx = -Math.sin(this.yaw) * cp;
+    const dy = Math.sin(pitch);
+    const dz = -Math.cos(this.yaw) * cp;
+    let allowed = wanted;
+    if (dy > 1e-4 && Number.isFinite(this.ceiling)) {
+      allowed = Math.min(allowed, Math.max(0.6, (this.ceiling - pivotY) / dy));
+    }
+    if (this.world) {
+      const pad = this.config.collisionPadding;
+      if (this.world.raycast3(pivotX, pivotY, pivotZ, dx, dy, dz, allowed + pad, CollisionLayer.Camera, hit, pad)) {
+        allowed = Math.max(0.6, Math.min(allowed, hit.distance - 0.05));
+      }
+    }
+    return allowed;
   }
 
   /** Once per rendered frame: interpolate, orbit, shake. `visualDt` is 0 while paused. */
@@ -302,8 +457,9 @@ export class CameraRig {
   }
 
   /** Current simulated camera position and look-at point (for snapshots). */
-  describe(): { position: Vec3; target: Vec3; yaw: number; pitch: number; distance: number; mode: CameraMode } {
+  describe(): { position: Vec3; target: Vec3; yaw: number; pitch: number; distance: number; mode: CameraMode; combat: number } {
     return {
+      combat: this.combatBlend,
       position: { x: this.curr.px, y: this.curr.py, z: this.curr.pz },
       target: { x: this.curr.tx, y: this.curr.ty, z: this.curr.tz },
       yaw: this.yaw,

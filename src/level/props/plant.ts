@@ -1,4 +1,4 @@
-import { LAYERS_LOW } from '../CollisionWorld';
+import { CollisionLayer, LAYERS_LOW } from '../CollisionWorld';
 import { defineProp } from '../LevelBuilder';
 
 export interface PlantParams {
@@ -37,4 +37,6 @@ export default defineProp<PlantParams>('plant', { height: 1.7, pot: 'ceramic' },
     });
   }
   pb.collideCircle(0.33 * s, 0, 0, { h: Math.min(1.4, p.height), layers: LAYERS_LOW, tag: 'plant' });
+  // The leaves stop nothing but the camera: it stays in front of them instead of sitting among them.
+  pb.collideCircle(0.72 * s, 0, 0, { h: p.height + 0.15, layers: CollisionLayer.Camera, tag: 'plant-foliage' });
 });

@@ -10,10 +10,10 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "e2e": "node tests/e2e/smoke.cjs"
+    "e2e": "node tests/e2e/_run.cjs"
   },
   "dependencies": {
-    "@fontsource-variable/manrope": "^5.3.2",
+    "@fontsource-variable/onest": "^5.3.2",
     "three": "^0.187.0"
   },
   "devDependencies": {

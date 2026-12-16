@@ -66,12 +66,14 @@ export class UpgradeManager {
     return true;
   }
 
-  /** Sets a rank directly (debug, tests) and re-applies it. */
+  /** Sets a rank directly (debug, tests), re-applies it and writes the save. */
   setRank(upgradeId: string, rank: number): void {
     const def = this.ctx.registries.upgrades.get(upgradeId);
     if (!def) return;
     this.ctx.save.data.profile.upgrades[upgradeId] = Math.max(0, Math.min(def.maxRank, Math.floor(rank)));
+    this.ctx.save.commit();
     this.apply(def);
+    this.ctx.player.stats.flush();
   }
 
   /** (Re)applies every owned upgrade. Called at boot and after a save is loaded. */
@@ -79,10 +81,12 @@ export class UpgradeManager {
     for (const def of this.ctx.registries.upgrades.all()) this.apply(def);
   }
 
-  /** Forgets all ranks (new game). */
+  /** Forgets all ranks (new game) and writes the save. */
   resetAll(): void {
     this.ctx.save.data.profile.upgrades = {};
+    this.ctx.save.commit();
     this.applyAll();
+    this.ctx.player.stats.flush();
   }
 
   private apply(def: UpgradeDefinition): void {

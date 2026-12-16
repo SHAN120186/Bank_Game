@@ -36,7 +36,10 @@ export abstract class Interactable {
   enabled = true;
   /** When true the hero must roughly face it (default) - set false for floor pickups. */
   requireFacing = true;
-  /** Optional scene object owned by the interactable (removed and disposed with the level). */
+  /**
+   * Optional scene object owned by the interactable. The level adds it to its root and removes it
+   * again on unload or removeInteractable(); free its geometry and own materials in dispose().
+   */
   object3d: THREE.Object3D | null = null;
 
   constructor(placement: Pick<InteractablePlacement, 'id' | 'kind' | 'x' | 'z'> & { y?: number }) {
@@ -58,7 +61,7 @@ export abstract class Interactable {
   onBlur?(ctx: GameContext): void;
   /** Called every simulation step. */
   update?(ctx: GameContext, dt: number): void;
-  /** Called when the level unloads. */
+  /** Called when the level unloads or the interactable is removed from it. */
   dispose?(): void;
 }
 

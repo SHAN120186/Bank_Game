@@ -1,5 +1,6 @@
 import type { GameContext } from '../core/GameContext';
 import type { GameState } from '../core/GameStateManager';
+import { isTextEntry } from '../core/input/KeyboardMouseSource';
 import type { LocParams } from '../core/Loc';
 import type { RegistryEntry } from '../core/Registry';
 import type { Disposer } from '../core/types';
@@ -124,6 +125,9 @@ export class UIRoot {
   private hudForcedHidden = false;
   private started = false;
   private navLatch = 0;
+  /** The top screen still waits for its initial focus (held back inside a frame, see mayFocus). */
+  private pendingFocus = false;
+  private sawInput = false;
 
   constructor(
     /** The overlay container (`#ui-root`). */
@@ -159,6 +163,18 @@ export class UIRoot {
     const onKey = (e: KeyboardEvent): void => this.onKeyDown(e);
     this.root.addEventListener('keydown', onKey);
     this.disposers.push(() => this.root.removeEventListener('keydown', onKey));
+    // A held-back initial focus is given on the first key or pointer input anywhere on the page.
+    const doc = this.root.ownerDocument;
+    const onFirstInput = (): void => {
+      this.sawInput = true;
+      this.focusPending();
+    };
+    doc.addEventListener('keydown', onFirstInput, true);
+    doc.addEventListener('pointerdown', onFirstInput, true);
+    this.disposers.push(() => {
+      doc.removeEventListener('keydown', onFirstInput, true);
+      doc.removeEventListener('pointerdown', onFirstInput, true);
+    });
     if (ctx.state.started) this.applyState(ctx.state.current, undefined);
   }
 
@@ -216,6 +232,18 @@ export class UIRoot {
   /** Ids of the open screens, bottom to top. */
   get openScreens(): readonly string[] {
     return this.openOrder;
+  }
+
+  /**
+   * True while a screen opened by hand (ui.show) is open - a settings page over the pause screen,
+   * a dialog. While it is, the cancel key belongs to that screen and does not resume the game.
+   */
+  hasManualScreen(): boolean {
+    for (let i = 0; i < this.openOrder.length; i++) {
+      const entry = this.screens.get(this.openOrder[i] as string);
+      if (entry && entry.open && !entry.byState) return true;
+    }
+    return false;
   }
 
   /** The topmost open screen id, or null. */
@@ -321,19 +349,31 @@ export class UIRoot {
     return el;
   }
 
-  /** A localised button. The handler runs inside the user's click, so it may unlock audio etc. */
+  /**
+   * A localised button. Every click first unlocks audio (a click is a user gesture) and plays
+   * 'ui.click'; hovering plays 'ui.hover'. The handler runs inside the click, so it may request
+   * pointer lock or fullscreen (and must catch a refusal).
+   */
   button(labelKey: string, onClick: (event: MouseEvent) => void, className = 'ft-btn'): HTMLButtonElement {
     const b = this.el('button', className);
     b.type = 'button';
     this.text(b, labelKey);
     b.addEventListener('click', (event) => {
+      this.ctx.services.audio.unlock();
+      this.sound('ui.click');
       try {
         onClick(event);
       } catch (error) {
         console.error(`[UI] click handler of "${labelKey}" threw`, error);
       }
     });
+    b.addEventListener('pointerenter', () => this.sound('ui.hover'));
     return b;
+  }
+
+  /** Plays a UI sound through the audio service ('ui.click', 'ui.hover', 'ui.back', 'ui.denied', ...). */
+  sound(id: string): void {
+    this.ctx.services.audio.play(id);
   }
 
   dispose(): void {
@@ -393,13 +433,17 @@ export class UIRoot {
   }
 
   private applyState(to: GameState, payload: unknown): void {
+    const simulating = this.ctx.state.isSimulating;
     for (const [id, entry] of this.screens) {
       const wanted = entry.def.states?.includes(to) ?? false;
       if (wanted && !entry.open) this.open(id, payload, true);
       else if (!wanted && entry.open && entry.byState) this.hide(id);
+      // A full page opened by hand over a menu (settings) must not stay over the running game.
+      // Overlays (tutorial hints, toasts) are meant to be shown during play and stay.
+      else if (simulating && entry.open && !entry.byState && (entry.def.layer ?? 'screen') === 'screen') this.hide(id);
     }
     // Leaving the menus: give the keyboard back to the game.
-    if (this.ctx.state.isSimulating) {
+    if (simulating) {
       const active = this.root.ownerDocument.activeElement as HTMLElement | null;
       if (active && this.root.contains(active)) active.blur();
     }
@@ -456,11 +500,51 @@ export class UIRoot {
 
   private focusFirst(container: HTMLElement): void {
     const target = container.querySelector<HTMLElement>('[data-autofocus]') ?? container.querySelector<HTMLElement>(FOCUSABLE);
+    if (!this.mayFocus()) {
+      // Focus later, on the first key or gamepad input (see updateMenuNavigation / onKeyDown).
+      this.pendingFocus = true;
+      return;
+    }
+    this.pendingFocus = false;
     try {
       target?.focus({ preventScroll: true });
     } catch {
       /* focus is a nicety */
     }
+  }
+
+  /**
+   * Inside a cross-origin frame a browser may log an error (it does not throw) when a script moves
+   * the focus before the user has interacted with the frame. There the first focus waits for input.
+   */
+  private mayFocus(): boolean {
+    const win = this.root.ownerDocument.defaultView;
+    if (!win) return true;
+    let framed = false;
+    try {
+      framed = win.top !== win.self;
+    } catch {
+      framed = true;
+    }
+    if (!framed) return true;
+    const activation = (win.navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
+    return activation ? activation.hasBeenActive : this.sawInput;
+  }
+
+  /** Gives the top screen its initial focus if it was held back by mayFocus(). */
+  private focusPending(): void {
+    if (!this.pendingFocus) return;
+    const top = this.topElement();
+    if (!top) {
+      this.pendingFocus = false;
+      return;
+    }
+    const active = this.root.ownerDocument.activeElement as HTMLElement | null;
+    if (active && top.contains(active)) {
+      this.pendingFocus = false;
+      return;
+    }
+    this.focusFirst(top);
   }
 
   private moveFocus(step: number): void {
@@ -476,6 +560,8 @@ export class UIRoot {
   /** Arrow keys move the focus inside the top screen (Enter/Space activate natively). */
   private onKeyDown(e: KeyboardEvent): void {
     if (!this.topElement()) return;
+    // Sliders, selects and text fields keep their own arrow keys.
+    if (isTextEntry(e.target)) return;
     if (e.code === 'ArrowDown' || e.code === 'ArrowRight') {
       this.moveFocus(1);
       e.preventDefault();
@@ -492,6 +578,7 @@ export class UIRoot {
     const input = this.ctx.input;
     const screen = this.screens.get(top)?.screen;
     if (input.consumePress('cancel', 0)) {
+      if (screen?.onCancel) this.sound('ui.back');
       try {
         screen?.onCancel?.();
       } catch (error) {
@@ -499,6 +586,10 @@ export class UIRoot {
       }
     }
     if (input.lastDevice !== 'gamepad') return;
+    if (this.pendingFocus) {
+      this.sawInput = true;
+      this.focusPending();
+    }
     const m = input.move;
     const dir = m.y > 0.6 || m.x < -0.6 ? -1 : m.y < -0.6 || m.x > 0.6 ? 1 : 0;
     if (dir !== this.navLatch) {

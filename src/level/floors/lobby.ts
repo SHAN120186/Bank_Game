@@ -118,13 +118,15 @@ const lobby: FloorDefinition = {
   nameKey: 'lobby.name',
   order: 0,
   bounds: { minX: -20, maxX: 20, minZ: -14, maxZ: 14 },
-  surfaces: { floor: 'marbleFloor', ceiling: 'ceiling', ceilingHeight: 7, outside: 'outdoorGround' },
+  // cameraHeight: the nave lamps hang down to 5.1 m; the camera stays clear of them.
+  surfaces: { floor: 'marbleFloor', ceiling: 'ceiling', ceilingHeight: 7, cameraHeight: 4.8, outside: 'outdoorGround' },
   environment: {
     background: 0xfbeed3,
     hemisphere: { sky: 0xfff3dc, ground: 0xb9a583, intensity: 1.0 },
     ambient: { color: 0xfff1dd, intensity: 0.16 },
     sun: { color: 0xffe3b4, intensity: 2.5, direction: { x: -0.38, y: 0.62, z: 0.69 }, castShadow: true },
-    exposure: 0.96,
+    // Under 1: the hall is cream on cream, and at full exposure sunlit marble loses its tile pattern.
+    exposure: 0.84,
     envMapIntensity: 0.55,
   },
   walls: [
@@ -149,6 +151,10 @@ const lobby: FloorDefinition = {
   spawnPoints: [
     { id: 'teller-desk', x: -2, z: -10.05, facing: SOUTH, tags: ['player', 'routine'] },
     { id: 'hall-centre', x: 0, z: 2, facing: SOUTH, tags: ['respawn'] },
+    // Anchors for the routine intro (read them with level.spawnPointsWithTag): where the visor case
+    // waits behind the teller line, and the spot in the hall where the robbery begins.
+    { id: 'visor-case', x: 2.4, z: -11.4, facing: SOUTH, tags: ['visor-pickup'] },
+    { id: 'robbery-trigger', x: 0, z: -4.5, facing: SOUTH, tags: ['routine-trigger'] },
     { id: 'cover-nw', x: -13, z: -4, facing: SOUTH, tags: ['cover'] },
     { id: 'cover-n-w', x: -5, z: -4, facing: SOUTH, tags: ['cover'] },
     { id: 'cover-n-e', x: 5, z: -4, facing: SOUTH, tags: ['cover'] },

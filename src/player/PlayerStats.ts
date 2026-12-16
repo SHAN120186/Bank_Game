@@ -4,14 +4,8 @@ import { GAME_BALANCE, type GameBalanceConfig } from '../configs/GameBalanceConf
 import { PLAYER_CONFIG, type PlayerConfig } from '../configs/PlayerConfig';
 import { levelFromTotalXp, totalXpForLevel } from '../configs/balance';
 
-/**
- * Numeric stats that modifiers can change. The first block mirrors PlayerConfig one to one.
- * Add your own stat from another module by declaration merging plus `stats.setBase(...)`:
- *
- *   declare module '../player/PlayerStats' { interface PlayerStatBases { coffeeHeal: number } }
- *   ctx.player.stats.setBase('coffeeHeal', 20);
- */
-export interface PlayerStatBases {
+/** The stats the foundation defines. The first block mirrors PlayerConfig one to one. */
+export interface CorePlayerStatBases {
   maxHealth: number;
   moveSpeed: number;
   sprintMultiplier: number;
@@ -41,6 +35,17 @@ export interface PlayerStatBases {
   /** Multiplies karma gains from good deeds. */
   karmaGainMultiplier: number;
 }
+
+/**
+ * Every numeric stat that modifiers can change. Add your own stat from another module by
+ * declaration merging and give it a base value when your module is installed (a stat without a
+ * base counts as 0):
+ *
+ *   declare module '../player/PlayerStats' { interface PlayerStatBases { coffeeHeal: number } }
+ *   ctx.player.stats.setBase('coffeeHeal', 20);
+ */
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface PlayerStatBases extends CorePlayerStatBases {}
 export type StatId = keyof PlayerStatBases;
 
 /** add: base + value. mul: multiplied after all adds. set: overrides the result (last one wins). */
@@ -110,7 +115,7 @@ export class PlayerStats {
     readonly config: Readonly<PlayerConfig> = PLAYER_CONFIG,
     readonly balance: Readonly<GameBalanceConfig> = GAME_BALANCE,
   ) {
-    this.bases = {
+    const core: CorePlayerStatBases = {
       maxHealth: config.maxHealth,
       moveSpeed: config.moveSpeed,
       sprintMultiplier: config.sprintMultiplier,
@@ -134,6 +139,8 @@ export class PlayerStats {
       healingMultiplier: 1,
       karmaGainMultiplier: 1,
     };
+    // Stats merged in by other modules get their base later through setBase().
+    this.bases = core as PlayerStatBases;
     this._health = config.maxHealth;
     this._stamina = config.maxStamina;
     this._visorEnergy = config.maxVisorEnergy;
@@ -176,13 +183,17 @@ export class PlayerStats {
         setValue = m.value;
       }
     }
-    const value = setSeq >= 0 ? setValue : (this.bases[stat] + add) * mul;
+    const value = setSeq >= 0 ? setValue : (this.baseOf(stat) + add) * mul;
     this.cache.set(stat, value);
     return value;
   }
 
   getBase(stat: StatId): number {
-    return this.bases[stat];
+    return this.baseOf(stat);
+  }
+
+  private baseOf(stat: StatId): number {
+    return (this.bases[stat] as number | undefined) ?? 0;
   }
 
   /** Changes a base value (also how a merged-in custom stat gets its base). */

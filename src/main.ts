@@ -9,6 +9,11 @@ import type { QualityPreset } from './core/SaveSystem';
  */
 const debug = installDebugApi(window);
 
+// Every other stylesheet under src/ is bundled without being listed anywhere: a new `*.css` file is
+// picked up by its presence. base.css is imported first (above) so the rest can build on it; the
+// others follow in path order.
+import.meta.glob(['./**/*.css', '!./ui/styles/base.css'], { eager: true });
+
 function showFatal(message: string): void {
   const root = document.getElementById('ui-root') ?? document.body;
   const box = document.createElement('div');

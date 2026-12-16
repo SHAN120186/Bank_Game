@@ -89,6 +89,15 @@ export class TouchSource implements InputSource {
     add('touchmove', (e) => this.onMove(e));
     add('touchend', (e) => this.onEnd(e));
     add('touchcancel', (e) => this.onEnd(e));
+    // A touch anywhere on the page (a tap on a menu button too) makes touch the active device, so
+    // the on-screen controls are there before the first touch on the game view.
+    const doc = target.ownerDocument;
+    const onAnyTouch = (): void => {
+      this.active = true;
+    };
+    const opts: AddEventListenerOptions = { passive: true, capture: true };
+    doc.addEventListener('touchstart', onAnyTouch, opts);
+    this.offs.push(() => doc.removeEventListener('touchstart', onAnyTouch, opts));
   }
 
   detach(): void {

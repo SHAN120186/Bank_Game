@@ -1,0 +1,217 @@
+/*
+ * Plain fight feedback: AR markers (enemy bars), combo number, wave banner, hurt flash, FPS.
+ * These are stand-ins for the real HUD and AR layer; each belongs to one small file in
+ * src/ui/hud or src/ui/ar and goes away together with it.
+ */
+
+/* ---- AR markers: labels projected over the 3D view ---- */
+.ft-ar-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.ft-ar-marker {
+  --ft-ar-color: var(--ft-ar);
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  transform-origin: 50% 100%;
+  will-change: transform;
+  white-space: nowrap;
+  font-size: 0.78em;
+  font-weight: 800;
+  color: var(--ft-text);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+/* The visor is on: a frame around the view, so it shows even with nothing to mark. */
+.ft-ar-layer.ft-ar-on {
+  box-shadow: inset 0 0 0 2px rgba(98, 224, 255, 0.5), inset 0 0 110px rgba(64, 200, 255, 0.24);
+}
+/* Name and level sit on one dark plate: the lobby is bright, bare text would wash out. */
+.ft-ar-head {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  padding: 0.05em 0.5em;
+  border-radius: 4px;
+  background: rgba(8, 20, 24, 0.84);
+  border: 1px solid var(--ft-ar-color);
+  text-shadow: none;
+}
+.ft-ar-level {
+  color: var(--ft-ar-color);
+}
+.ft-ar-icon {
+  width: 0.7em;
+  height: 0.7em;
+  border: 2px solid var(--ft-ar-color);
+  transform: rotate(45deg);
+}
+/* A weak point is only its ring: no plate around it. */
+.ft-ar-weakPoint .ft-ar-head {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.ft-ar-weakPoint .ft-ar-icon {
+  border-radius: 50%;
+  transform: none;
+  box-shadow: inset 0 0 0 2px rgba(8, 20, 24, 0.9), inset 0 0 0 5px var(--ft-ar-color);
+}
+.ft-ar-bar {
+  width: 4.6em;
+  height: 0.5em;
+  border-radius: 3px;
+  background: rgba(8, 20, 24, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  overflow: hidden;
+}
+.ft-ar-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--ft-health);
+  transform-origin: left center;
+}
+.ft-ar-enemy {
+  --ft-ar-color: #ffd9a0;
+}
+
+/* ---- combo number ---- */
+.ft-combo {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 0.4em 0.7em 0.55em;
+  border-radius: 10px;
+  /* A dark plate: white and gold on the pale marble floor would be lost without it. */
+  background: rgba(8, 14, 22, 0.6);
+  font-weight: 800;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.7);
+}
+.ft-combo-count {
+  font-size: clamp(30px, 6.5vmin, 64px);
+  line-height: 1;
+  color: var(--ft-gold);
+  font-variant-numeric: tabular-nums;
+}
+.ft-combo-label {
+  font-size: 0.86em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ft-text);
+}
+.ft-combo-timer {
+  width: 6em;
+  height: 0.3em;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+.ft-combo-timer > i {
+  display: block;
+  height: 100%;
+  background: var(--ft-gold);
+  transform-origin: right center;
+}
+.ft-combo.is-bump .ft-combo-count {
+  animation: ft-combo-bump 0.16s ease-out;
+}
+@keyframes ft-combo-bump {
+  from { transform: scale(1.28); }
+  to { transform: scale(1); }
+}
+
+/* ---- wave / floor banner ---- */
+.ft-banner-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+/* A compact dark pill at the very top: it must not cover the doors the Auditors come through. */
+.ft-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  text-align: center;
+  max-width: min(30em, 70vw);
+  padding: 0.32em 1.1em 0.38em;
+  border-radius: 1.5em;
+  background: rgba(8, 14, 16, 0.88);
+}
+.ft-banner-title {
+  font-size: 1.05em;
+  font-weight: 800;
+  line-height: 1.2;
+}
+.ft-banner-text {
+  font-size: 0.86em;
+  line-height: 1.2;
+  color: rgba(244, 241, 234, 0.82);
+  font-weight: 600;
+}
+.ft-banner.is-cleared .ft-banner-title {
+  color: var(--ft-good);
+}
+.ft-banner.is-cleared .ft-banner-title::before {
+  content: '';
+  display: inline-block;
+  width: 0.38em;
+  height: 0.72em;
+  margin-right: 0.5em;
+  border: solid currentColor;
+  border-width: 0 0.18em 0.18em 0;
+  transform: rotate(45deg) translateY(-0.08em);
+}
+/* The "N left" counter sits on its own dark chip so it reads over bright walls and windows. */
+.ft-wave-status {
+  font-size: 0.82em;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--ft-text);
+  padding: 0.22em 0.8em;
+  border-radius: 999px;
+  background: rgba(8, 14, 16, 0.8);
+  border: 1px solid var(--ft-panel-border);
+}
+
+/* ---- hurt flash ---- */
+.ft-hurt {
+  opacity: 0;
+  background: radial-gradient(ellipse at center, rgba(255, 77, 94, 0) 55%, rgba(255, 77, 94, 0.55) 100%);
+  will-change: opacity;
+}
+
+/* ---- FPS ---- */
+.ft-fps {
+  font-size: 0.78em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ft-text-dim);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+/* ---- game over: the floor's numbers ---- */
+.ft-stats {
+  display: grid;
+  gap: 0.25em;
+  margin: 0;
+  padding: 0.8em 1.2em;
+  list-style: none;
+  text-align: left;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ft-combo.is-bump .ft-combo-count {
+    animation: none;
+  }
+}

@@ -637,6 +637,14 @@ export class CollisionWorld {
   }
 
   /**
+   * True when a melee swing from a to b is not stopped on the way: nothing opaque (Sight) and no
+   * glass (Projectile) in between. A bare waist-high counter or desk does not stop a swing.
+   */
+  meleeClear(ax: number, az: number, bx: number, bz: number): boolean {
+    return this.segmentClear(ax, az, bx, bz, CollisionLayer.Sight | CollisionLayer.Projectile);
+  }
+
+  /**
    * 3D ray against the colliders treated as vertical prisms/cylinders spanning [y0, y1].
    * Used by the camera (a low counter does not block a ray that passes above it).
    * Direction need not be normalised; `pad` grows the colliders in every direction.

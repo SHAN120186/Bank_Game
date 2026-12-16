@@ -16,9 +16,9 @@ export type { JointName, AnimationId, CharacterAnimation, AnimContext } from './
 export { Pose } from './CharacterAnimations';
 
 /**
- * Procedural low-poly humanoid: built from primitives, one merged mesh per joint (vertex colours,
- * one material per character), named joints, accessories and held props, procedural animation
- * with cross-fading. No external assets.
+ * Procedural low-poly humanoid: built from primitives and merged into ONE skinned mesh per
+ * character (every part bound rigidly to its joint, vertex colours, one material), named joints,
+ * accessories and held props, procedural animation with cross-fading. No external assets.
  *
  * The rig is authored facing +Z with the feet at the origin of `rig.root`; gameplay moves
  * `rig.root.position` and sets `rig.root.rotation.y` to the facing yaw.
@@ -66,6 +66,12 @@ export interface CharacterAppearance {
   held?: HeldProp;
   /** Second colour for trims: coverall zipper, belt, boots. */
   accent?: number;
+  /**
+   * Signal colour: an armband on each upper arm and a stripe over the hood. One saturated
+   * band on a dark suit is what separates an Auditor from the pale lobby; enemy types may
+   * use their own colour to be told apart at a glance.
+   */
+  band?: number;
 }
 
 /** Alex, the hero: light-blue shirt with rolled sleeves, navy tie, charcoal trousers, badge. */
@@ -94,6 +100,7 @@ export const AUDITOR_APPEARANCE: CharacterAppearance = {
   accent: PALETTE.coverallDark,
   shoes: PALETTE.shoeBlack,
   hood: PALETTE.coverallDark,
+  band: PALETTE.auditorBand,
   mask: true,
   maskBars: [PALETTE.arTeal, PALETTE.arWarn, PALETTE.arDanger, PALETTE.meridianGold],
 };
@@ -227,6 +234,11 @@ type JointBuckets = Record<JointName, PartBucket>;
 interface BuiltCharacter {
   /** One merged geometry per joint (null when the joint has no visible part). */
   body: Record<JointName, THREE.BufferGeometry | null>;
+  /**
+   * The whole body as one geometry in the rig's rest space, every vertex bound to its joint
+   * (rigid skinning). Built by the first rig of this appearance; one draw call per character.
+   */
+  skinned: THREE.BufferGeometry | null;
   visorLens: THREE.BufferGeometry | null;
   visorFrame: THREE.BufferGeometry | null;
   mask: THREE.BufferGeometry | null;
@@ -336,6 +348,10 @@ function buildCharacterGeometry(a: CharacterAppearance): BuiltCharacter {
   } else {
     // Hood seam around the face opening.
     b.head.add(new THREE.TorusGeometry(0.094, 0.012, 5, 14), tintColor(a.hood, -0.08), { y: 0.105, z: 0.045, sy: 1.12 });
+    if (a.band !== undefined) {
+      // Stripe over the crown, visible from the high combat camera.
+      b.head.add(new THREE.TorusGeometry(0.113, 0.011, 5, 14, Math.PI), a.band, { y: 0.112, ry: Math.PI / 2, sx: 1.0, sy: 1.12 });
+    }
   }
 
   // Arms.
@@ -344,6 +360,9 @@ function buildCharacterGeometry(a: CharacterAppearance): BuiltCharacter {
     const el = b[`elbow${side}`];
     const ha = b[`hand${side}`];
     limb(sh, sleeve, 0.054 * k, 0.046 * k, m.upperArm);
+    if (a.band !== undefined) {
+      sh.add(new THREE.CylinderGeometry(0.059 * k, 0.057 * k, 0.07, 10), a.band, { y: -m.upperArm * 0.42 });
+    }
     if (a.rolledSleeves) {
       // Rolled cuff just above the elbow.
       sh.add(new THREE.CylinderGeometry(0.056 * k, 0.056 * k, 0.045, 8), tintColor(sleeve, -0.07), { y: -m.upperArm + 0.045 });
@@ -451,7 +470,7 @@ function buildCharacterGeometry(a: CharacterAppearance): BuiltCharacter {
 
   const body = {} as Record<JointName, THREE.BufferGeometry | null>;
   for (const j of JOINTS) body[j] = b[j].build();
-  return { body, visorLens, visorFrame, mask, badge, tie, cap, metrics: m };
+  return { body, skinned: null, visorLens, visorFrame, mask, badge, tie, cap, metrics: m };
 }
 
 function tintColor(color: number, lightness: number): number {
@@ -605,10 +624,14 @@ export class CharacterFactory {
         opacity: this.blobTexture ? 1 : 0.25,
         depthWrite: false,
         fog: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
     }
     const mesh = new THREE.Mesh(this.blobGeometry, this.blobMaterial);
-    mesh.position.y = 0.02;
+    // Above rugs and floor decals (they lie at up to 0.02 m); the offset keeps it from z-fighting with them.
+    mesh.position.y = BLOB_HEIGHT;
     mesh.renderOrder = 1;
     mesh.name = 'blob-shadow';
     return mesh;
@@ -618,6 +641,7 @@ export class CharacterFactory {
   dispose(): void {
     for (const built of this.geometryCache.values()) {
       for (const j of JOINTS) built.body[j]?.dispose();
+      built.skinned?.dispose();
       built.visorLens?.dispose();
       built.visorFrame?.dispose();
       built.mask?.dispose();
@@ -638,6 +662,44 @@ export class CharacterFactory {
 }
 
 const FLASH_BLACK = new THREE.Color(0x000000);
+/** Height of the blob shadow above the floor, metres. */
+const BLOB_HEIGHT = 0.035;
+
+/**
+ * Merges the per-joint body parts into one geometry in rest space and binds every vertex rigidly
+ * to its joint (skinIndex / skinWeight), so a character is one draw call instead of one per joint.
+ * `rest[i]` is the rest matrix of JOINTS[i] relative to the rig's pivot.
+ */
+function buildSkinnedBody(body: Record<JointName, THREE.BufferGeometry | null>, rest: readonly THREE.Matrix4[]): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  JOINTS.forEach((name, index) => {
+    const source = body[name];
+    if (!source) return;
+    const part = source.index ? source.toNonIndexed() : source.clone();
+    if (!part.getAttribute('normal')) part.computeVertexNormals();
+    part.applyMatrix4(rest[index] as THREE.Matrix4);
+    const count = part.getAttribute('position').count;
+    if (!part.getAttribute('color')) part.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(count * 3).fill(1), 3));
+    const skinIndex = new Uint16Array(count * 4);
+    const skinWeight = new Float32Array(count * 4);
+    for (let v = 0; v < count; v++) {
+      skinIndex[v * 4] = index;
+      skinWeight[v * 4] = 1;
+    }
+    part.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndex, 4));
+    part.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeight, 4));
+    // Only what every part has may be merged.
+    for (const key of Object.keys(part.attributes)) {
+      if (key !== 'position' && key !== 'normal' && key !== 'color' && key !== 'skinIndex' && key !== 'skinWeight') part.deleteAttribute(key);
+    }
+    parts.push(part);
+  });
+  const merged = BufferGeometryUtils.mergeGeometries(parts, false) ?? new THREE.BufferGeometry();
+  for (const part of parts) part.dispose();
+  // Wide enough for every pose (a lunge, a body lying on the floor), so culling never eats a character.
+  merged.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 2.4);
+  return merged;
+}
 
 export class CharacterRig {
   /** Place this at the character's feet; rotation.y is the facing yaw. */
@@ -651,6 +713,9 @@ export class CharacterRig {
   private readonly pivot = new THREE.Group();
   private readonly hipsRest: number;
   private readonly material: THREE.MeshStandardMaterial;
+  /** The whole body: one skinned mesh, every part bound rigidly to its joint. */
+  private readonly body: THREE.SkinnedMesh;
+  private readonly skeleton: THREE.Skeleton;
   private readonly lensMaterial: THREE.MeshStandardMaterial | null = null;
   private readonly accessories: Partial<Record<Accessory, THREE.Object3D>> = {};
   private readonly heldAnchor = new THREE.Group();
@@ -698,7 +763,7 @@ export class CharacterRig {
 
     const joints = {} as Record<JointName, THREE.Object3D>;
     for (const name of JOINTS) {
-      const o = new THREE.Object3D();
+      const o = new THREE.Bone();
       o.name = name;
       joints[name] = o;
     }
@@ -736,10 +801,21 @@ export class CharacterRig {
     joints.hipR.add(joints.kneeR);
     joints.kneeR.add(joints.footR);
 
-    for (const name of JOINTS) {
-      const geo = built.body[name];
-      if (geo) joints[name].add(this.mesh(geo, this.material));
-    }
+    // The joints are bones of one skinned mesh. Rest matrices are taken here, before any pose.
+    this.root.updateMatrixWorld(true);
+    const pivotInverse = new THREE.Matrix4().copy(this.pivot.matrixWorld).invert();
+    const rest = JOINTS.map((name) => new THREE.Matrix4().multiplyMatrices(pivotInverse, joints[name].matrixWorld));
+    if (!built.skinned) built.skinned = buildSkinnedBody(built.body, rest);
+    this.skeleton = new THREE.Skeleton(
+      JOINTS.map((name) => joints[name] as THREE.Bone),
+      rest.map((matrix) => matrix.clone().invert()),
+    );
+    this.body = new THREE.SkinnedMesh(built.skinned, this.material);
+    this.body.name = 'body';
+    this.body.castShadow = this.castShadow;
+    this.body.receiveShadow = false;
+    this.pivot.add(this.body);
+    this.body.bind(this.skeleton, new THREE.Matrix4());
 
     if (built.tie) this.accessories.tie = this.attachAccessory(joints.chest, built.tie, this.material);
     if (built.badge) this.accessories.badge = this.attachAccessory(joints.chest, built.badge, this.material);
@@ -830,6 +906,11 @@ export class CharacterRig {
     this.fadeTime = 0;
   }
 
+  /** Locomotion cycle phase in radians; it grows with the distance covered and a foot lands about every PI. */
+  get stridePhase(): number {
+    return this.phase;
+  }
+
   /** Speed on the floor plane in m/s; drives the cadence of walk/run/sprint. */
   setSpeed(metresPerSecond: number): void {
     this.speed = metresPerSecond;
@@ -854,12 +935,22 @@ export class CharacterRig {
       if (!this.anim.loop && this.animTime >= this.animDuration && this.anim.next) {
         const follow = this.factory.getAnimation(this.anim.next);
         if (follow) {
-          this.poseFrom.copy(this.poseOut);
+          // The blend starts from the last pose of the clip that just ended and the time left
+          // over carries on, so one long frame (a slow device, a debug step of two seconds)
+          // ends in the same pose as many short ones.
+          const over = this.animTime - this.animDuration;
+          const a = this.ctx;
+          a.time = this.animDuration;
+          a.u = 1;
+          a.phase = this.phase;
+          a.speed = this.speed;
+          this.poseFrom.reset();
+          this.anim.evaluate(this.poseFrom, a);
           this.anim = follow;
-          this.animTime = 0;
+          this.animTime = over;
           this.animDuration = follow.duration;
           this.fadeDuration = follow.fade ?? 0.15;
-          this.fadeTime = 0;
+          this.fadeTime = Math.min(over, this.fadeDuration);
         }
       }
       if (this.flashLeft > 0) {
@@ -880,6 +971,16 @@ export class CharacterRig {
     o.visible = visible;
     if (accessory === 'held') this.ctx.holding = visible && this.heldKind !== null;
     return true;
+  }
+
+  /**
+   * Hides (or shows again) the humanoid itself - body, accessories and held prop - while the joints,
+   * the animation state, attachments and the blob shadow stay. For characters that bring their own
+   * model (EnemyTypeDefinition.createBody).
+   */
+  setBodyVisible(visible: boolean): void {
+    this.body.visible = visible;
+    for (const o of Object.values(this.accessories)) if (o) o.visible = visible;
   }
 
   hasAccessory(accessory: Accessory): boolean {
@@ -957,6 +1058,7 @@ export class CharacterRig {
     this.root.removeFromParent();
     this.material.dispose();
     this.lensMaterial?.dispose();
+    this.skeleton.dispose();
   }
 
   // ---- internals -----------------------------------------------------------------------------

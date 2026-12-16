@@ -103,6 +103,22 @@ export interface ReadonlyAxis {
   readonly y: number;
 }
 
+/**
+ * True on a device whose main pointer is a finger (phones, tablets): a coarse primary pointer and
+ * a touch screen. A laptop with a touch screen and a mouse stays a keyboard device.
+ */
+export function detectTouchDevice(win: (Window & typeof globalThis) | null | undefined): boolean {
+  if (!win) return false;
+  try {
+    const nav = win.navigator;
+    if (!nav || !(nav.maxTouchPoints > 0)) return false;
+    if (typeof win.matchMedia !== 'function') return false;
+    return win.matchMedia('(pointer: coarse)').matches && !win.matchMedia('(any-pointer: fine)').matches;
+  } catch {
+    return false;
+  }
+}
+
 export class InputManager {
   private readonly sources: InputSource[] = [];
   private readonly sampleBuf = new InputSample();
@@ -145,6 +161,16 @@ export class InputManager {
     this.detach();
     this.target = target;
     for (const s of this.sources) s.attach?.(target);
+    // A phone or tablet starts as a touch device: its controls must be on screen before any input.
+    if (this._lastDevice === 'keyboard' && detectTouchDevice(target.ownerDocument.defaultView)) this.setDevice('touch');
+  }
+
+  /** Declares the active input device (normally it follows the last source that reported input). */
+  setDevice(device: InputDeviceKind): void {
+    if (device === 'script' || device === this._lastDevice) return;
+    const previous = this._lastDevice;
+    this._lastDevice = device;
+    this.events?.emit('inputDeviceChanged', { device, previous });
   }
 
   detach(): void {
@@ -188,11 +214,7 @@ export class InputManager {
     this._look.y = sample.lookY;
     this._zoom = sample.zoom;
 
-    if (sample.activeDevice && sample.activeDevice !== 'script' && sample.activeDevice !== this._lastDevice) {
-      const previous = this._lastDevice;
-      this._lastDevice = sample.activeDevice;
-      this.events?.emit('inputDeviceChanged', { device: this._lastDevice, previous });
-    }
+    if (sample.activeDevice) this.setDevice(sample.activeDevice);
   }
 
   // ---- queries -------------------------------------------------------------------------
@@ -266,6 +288,16 @@ export class InputManager {
   /** Input clock in seconds (sum of update dt). */
   get now(): number {
     return this.time;
+  }
+
+  /**
+   * Forgets every pending press without releasing what is held. Called when the game moves between
+   * menus and play, so the press that clicked "Play" or "Resume" (gamepad A is also dash, Esc is
+   * also cancel) cannot act a second time on the other side.
+   */
+  clearPresses(): void {
+    this.pressFresh.fill(0);
+    this.pressTime.fill(-Infinity);
   }
 
   /** Releases every action on every source and forgets pending presses. */

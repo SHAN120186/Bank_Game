@@ -45,7 +45,13 @@ export interface KeyboardMouseOptions {
   invertY?: boolean;
 }
 
-function isTextEntry(target: EventTarget | null): boolean {
+/** Pixels of pointer travel after which a held mouse button is a camera drag, not a click. */
+export const MOUSE_DRAG_THRESHOLD_PX = 6;
+/** A button released later than this after it went down is not a click (milliseconds). */
+export const MOUSE_CLICK_MAX_MS = 350;
+
+/** True for elements that take typed text or their own arrow keys (inputs, sliders, selects). */
+export function isTextEntry(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   if (!el || typeof el.tagName !== 'string') return false;
   const tag = el.tagName;
@@ -58,10 +64,25 @@ function isFocusableControl(target: EventTarget | null): boolean {
   return el.tagName === 'BUTTON' || el.tagName === 'A';
 }
 
+interface MousePress {
+  /** Pointer travel since the button went down, pixels. */
+  moved: number;
+  /** event.timeStamp of the mousedown. */
+  time: number;
+  /** True once the travel passed the threshold: this press turns the camera and will not attack. */
+  drag: boolean;
+}
+
 /**
  * Keyboard + mouse. The camera orbits while any mouse button is dragged on the game canvas
  * (no pointer lock needed); when pointer lock happens to be active, plain mouse movement orbits.
- * Mouse buttons also act as attack buttons, so a quick click attacks and a drag turns the camera.
+ *
+ * Mouse buttons are also attack buttons, so a click and a drag have to be told apart:
+ *   - without pointer lock a press becomes a camera drag once the pointer has travelled
+ *     MOUSE_DRAG_THRESHOLD_PX; a press released before that (and within MOUSE_CLICK_MAX_MS) is a
+ *     click and fires its action on release. A drag never attacks.
+ *   - with pointer lock there is nothing to drag, so the action fires at once on mousedown.
+ * The middle button is unbound by default: it only ever turns the camera.
  */
 export class KeyboardMouseSource implements InputSource {
   readonly id = 'keyboard-mouse';
@@ -76,6 +97,7 @@ export class KeyboardMouseSource implements InputSource {
   private lookDY = 0;
   private wheel = 0;
   private dragging = false;
+  private readonly presses = new Map<number, MousePress>();
   private active = false;
   private target: HTMLElement | null = null;
   private readonly offs: Array<() => void> = [];
@@ -152,6 +174,7 @@ export class KeyboardMouseSource implements InputSource {
     this.lookDX = this.lookDY = 0;
     this.wheel = 0;
     this.dragging = false;
+    this.presses.clear();
   }
 
   /**
@@ -197,7 +220,6 @@ export class KeyboardMouseSource implements InputSource {
   private onMouseButton(e: MouseEvent, down: boolean): void {
     const code = `Mouse${e.button}`;
     if (down) {
-      this.dragging = true;
       this.active = true;
       const win = this.target?.ownerDocument.defaultView;
       try {
@@ -205,29 +227,65 @@ export class KeyboardMouseSource implements InputSource {
       } catch {
         /* focus can be refused inside a frame */
       }
-      if (!this.downCodes.has(code)) {
-        this.downCodes.add(code);
-        const actions = this.bindings[code];
-        if (actions) for (const a of actions) this.tapQueue.push(a);
+      if (this.pointerLocked()) {
+        // Nothing to drag: the button acts at once and counts as held.
+        if (!this.downCodes.has(code)) {
+          this.downCodes.add(code);
+          const actions = this.bindings[code];
+          if (actions) for (const a of actions) this.tapQueue.push(a);
+        }
+      } else {
+        // Click or drag? Decided by how far the pointer travels before the release.
+        this.dragging = true;
+        this.presses.set(e.button, { moved: 0, time: e.timeStamp, drag: false });
       }
       if (e.button === 1) e.preventDefault();
-    } else {
-      this.downCodes.delete(code);
-      if (e.buttons === 0) this.dragging = false;
+      return;
+    }
+    this.downCodes.delete(code);
+    const press = this.presses.get(e.button);
+    if (press) {
+      this.presses.delete(e.button);
+      if (!press.drag && e.timeStamp - press.time <= MOUSE_CLICK_MAX_MS) {
+        const actions = this.bindings[code];
+        if (actions) for (const a of actions) this.tapQueue.push(a);
+        this.active = true;
+      }
+    }
+    if (e.buttons === 0) {
+      this.dragging = false;
+      this.presses.clear();
     }
   }
 
   private onMouseMove(e: MouseEvent): void {
-    if (!(this.dragging || this.pointerLocked())) return;
-    if (this.dragging && e.buttons === 0) {
+    const dx = e.movementX || 0;
+    const dy = e.movementY || 0;
+    if (this.pointerLocked()) {
+      this.lookDX += dx;
+      this.lookDY += dy;
+      return;
+    }
+    if (!this.dragging) return;
+    if (e.buttons === 0) {
       // The button was released outside the window.
       this.dragging = false;
+      this.presses.clear();
       this.downCodes.delete('Mouse0');
       this.downCodes.delete('Mouse1');
       this.downCodes.delete('Mouse2');
       return;
     }
-    this.lookDX += e.movementX || 0;
-    this.lookDY += e.movementY || 0;
+    let orbit = false;
+    for (const press of this.presses.values()) {
+      if (!press.drag) {
+        press.moved += Math.abs(dx) + Math.abs(dy);
+        if (press.moved > MOUSE_DRAG_THRESHOLD_PX) press.drag = true;
+      }
+      if (press.drag) orbit = true;
+    }
+    if (!orbit) return;
+    this.lookDX += dx;
+    this.lookDY += dy;
   }
 }

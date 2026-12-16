@@ -11,16 +11,19 @@ import { CameraRig } from '../render/CameraRig';
 import { CharacterFactory } from '../render/CharacterRig';
 import { LightRig } from '../render/Lighting';
 import { MaterialLibrary } from '../render/materials';
+import { cheaperPreset, QualityGovernor } from '../render/QualityGovernor';
 import { QUALITY_PRESETS, RenderSystem, type QualitySettings } from '../render/Renderer';
 import { TweenRunner } from '../render/Tween';
 import { UIRoot } from '../ui/UIRoot';
+import { NullFlowDirector, type EnemyHandle } from './contracts';
 import { DamageSystem } from './Damage';
 import { EventBus } from './EventBus';
 import './events';
-import { Services, type GameContext, type GameTime, type IGame, type RunState } from './GameContext';
-import { GameStateManager, type GameState } from './GameStateManager';
+import { Services, type GameContext, type GameTime, type IGame, type RunState, type StartRunOptions } from './GameContext';
+import { GameStateManager, SIMULATED_STATES, type GameState } from './GameStateManager';
 import { InputManager } from './Input';
 import { GamepadSource } from './input/GamepadSource';
+import { SaveLeaderboard } from './Leaderboard';
 import { KeyboardMouseSource } from './input/KeyboardMouseSource';
 import { ScriptedSource } from './input/ScriptedSource';
 import { TouchSource } from './input/TouchSource';
@@ -68,6 +71,7 @@ export class Game implements IGame {
   private readonly time: GameTime;
   private readonly disposers: Disposer[] = [];
   private readonly extraPlugins: GamePlugin[];
+  private readonly focusScratch: EnemyHandle[] = [];
   private readonly autoPlugins: boolean;
   private timer: THREE.Timer | null = null;
   private booted = false;
@@ -76,6 +80,9 @@ export class Game implements IGame {
   /** False once a simulation step has run on the loaded floor (then a new run rebuilds it). */
   private levelPristine = false;
   private renderEnabled = true;
+  /** Steps the preset down while the quality setting is 'auto' and the frame rate stays low. */
+  private readonly governor = new QualityGovernor();
+  private autoQuality = false;
   private nextId = 2;
   private fatal = false;
 
@@ -85,6 +92,8 @@ export class Game implements IGame {
     const save = options.save ?? new LocalStorageSaveSystem(options.storage === undefined ? safeLocalStorage() : options.storage);
     save.load();
     const settings = new Settings(save, events);
+    const registries = createRegistries();
+    settings.useDescriptors(registries.settings);
     if (options.lang) save.data.settings.lang = options.lang;
 
     const loc = new Loc(events, { lang: settings.get('lang') });
@@ -102,6 +111,7 @@ export class Game implements IGame {
     if (canvas) {
       // An explicit option (URL parameter, tests) wins for this session without touching the save.
       const wanted = options.quality ?? settings.get('quality');
+      this.autoQuality = wanted === 'auto';
       render = new RenderSystem({ canvas, events, preset: wanted === 'auto' ? RenderSystem.detectPreset() : wanted });
     }
     const scene = new THREE.Scene();
@@ -110,7 +120,8 @@ export class Game implements IGame {
     const camera = new CameraRig(render?.aspect ?? 16 / 9);
 
     this.time = { tick: 0, simTime: 0, fixedDt: FIXED_DT, frameDt: 0, realTime: 0, alpha: 1, frame: 0 };
-    const run: RunState = { day: 1, floorId: null, karmaMultiplier: 1, score: 0, floorTime: 0 };
+    // Fields that other modules merge into RunState are initialised by their plugin's install().
+    const run = { day: 1, floorId: null, karmaMultiplier: 1, score: 0, floorTime: 0, floorIndex: 0 } as RunState;
 
     const ctx = {
       events,
@@ -120,7 +131,7 @@ export class Game implements IGame {
       save,
       settings,
       config: { player: PLAYER_CONFIG, balance: GAME_BALANCE },
-      registries: createRegistries(),
+      registries,
       state: new GameStateManager(events),
       time: this.time,
       services: new Services(),
@@ -148,8 +159,13 @@ export class Game implements IGame {
     ctx.gadgets = new GadgetSystem();
     ctx.upgrades = new UpgradeManager(ctx);
     if (canvas && options.uiRoot) ctx.ui = new UIRoot(options.uiRoot, ctx);
+    // Until a flow director is installed the menu buttons start runs directly.
+    ctx.services.provide('flow', new NullFlowDirector(this));
+    ctx.services.provide('leaderboard', new SaveLeaderboard(save, events));
 
-    this.loop = new FixedLoop({ step: (dt) => this.tick(dt) });
+    // Up to ten steps per frame: the simulation keeps real-time speed down to 6 fps (a step costs
+    // far less than a frame), below that it slows down instead of spiralling.
+    this.loop = new FixedLoop({ step: (dt) => this.tick(dt), maxStepsPerAdvance: 10 });
     this.extraPlugins = options.plugins ?? [];
     this.autoPlugins = !options.noAutoPlugins;
     this.addBuiltInSystems();
@@ -172,11 +188,6 @@ export class Game implements IGame {
       ctx.events.on('viewportResized', ({ width, height }) => ctx.camera.setAspect(width / Math.max(1, height))),
       ctx.events.on('playerLevelUp', () => this.persistProfile()),
     );
-    this.applySetting('reduceFlashing');
-    this.applySetting('masterVolume');
-    this.applySetting('musicVolume');
-    this.applySetting('sfxVolume');
-    this.applySetting('lookSensitivity');
     this.applySetting('lang');
 
     const plugins: GamePlugin[] = [...(this.autoPlugins ? discoverPlugins() : []), ...this.extraPlugins];
@@ -189,6 +200,13 @@ export class Game implements IGame {
         console.error(`[Game] plugin "${plugin.id}" failed to install`, error);
       }
     }
+
+    // After the plugins, so the services they provided (audio, visor FX) receive the saved settings.
+    this.applySetting('reduceFlashing');
+    this.applySetting('masterVolume');
+    this.applySetting('musicVolume');
+    this.applySetting('sfxVolume');
+    this.applySetting('lookSensitivity');
 
     ctx.systems.start(ctx);
     this.applyProfile();
@@ -204,9 +222,12 @@ export class Game implements IGame {
       this.disposers.push(() => doc.removeEventListener('visibilitychange', onVisibility));
     }
     this.disposers.push(
-      ctx.events.on('gameStateChanged', ({ to }) => {
+      ctx.events.on('gameStateChanged', ({ from, to }) => {
         this.loop.resetAccumulator();
         ctx.services.audio.setPaused(to === 'Paused');
+        // Between menus and play no press carries over (see InputManager.clearPresses).
+        const playing = (s: GameState | null): boolean => s !== null && SIMULATED_STATES.includes(s);
+        if (!(playing(from) && playing(to))) ctx.input.clearPresses();
       }),
     );
 
@@ -268,13 +289,17 @@ export class Game implements IGame {
     ctx.level = level;
     ctx.lights.applyEnvironment(def.environment, def.bounds, def.surfaces.ceilingHeight);
     ctx.lights.setFloorLights(level.lights);
-    ctx.camera.setWorld(level.collision, def.surfaces.ceilingHeight);
+    ctx.camera.setWorld(level.collision, def.surfaces.ceilingHeight, def.surfaces.cameraHeight);
     ctx.player.spawn(level, def.playerSpawn.x, def.playerSpawn.z, def.playerSpawn.facing);
     ctx.run.floorId = floorId;
     ctx.run.floorTime = 0;
     this.levelPristine = true;
     ctx.systems.floorLoaded(level);
     ctx.events.emit('floorLoaded', { floorId, level, buildMs: level.stats.buildMs });
+    // Shaders of the whole floor are compiled here, behind the menu or the transition screen,
+    // not when the camera first turns towards a material in the middle of a fight.
+    ctx.render?.prewarm(ctx.scene, ctx.camera.camera);
+    this.governor.reset();
     return level;
   }
 
@@ -286,6 +311,7 @@ export class Game implements IGame {
     ctx.events.emit('floorUnloading', { floorId: level.id });
     ctx.services.waves.reset();
     ctx.services.enemies.clear();
+    ctx.services.projectiles.clear();
     ctx.services.arMarkers.clear();
     ctx.services.vfx.clear();
     ctx.tweens.clear();
@@ -297,22 +323,27 @@ export class Game implements IGame {
     ctx.run.floorId = null;
   }
 
-  startRun(options: { floorId?: string; state?: 'ActionMode' | 'BankRoutine'; newGame?: boolean } = {}): void {
+  startRun(options: StartRunOptions = {}): void {
     const ctx = this.ctx;
-    const floorId = options.floorId ?? ctx.registries.floors.all()[0]?.id;
+    const order = ctx.registries.floors.all();
+    const floorId = options.floorId ?? order[0]?.id;
     if (!floorId) throw new Error('[Game] no floors are registered');
     const def = ctx.registries.floors.require(floorId);
     const newGame = options.newGame ?? false;
+    // A press that started this run (Enter / A on "Play") must not also act inside it.
+    ctx.input.clearPresses();
     if (!ctx.level || ctx.level.id !== floorId || !this.levelPristine) this.loadFloor(floorId);
     if (newGame) {
       ctx.run.score = 0;
-      ctx.run.day = ctx.save.data.profile.day;
-      ctx.run.karmaMultiplier = ctx.save.data.profile.karmaMultiplier;
+      ctx.run.karmaMultiplier = ctx.config.balance.karmaMin;
+      ctx.run.day = 1;
     }
+    if (options.day !== undefined) ctx.run.day = Math.max(1, Math.floor(options.day));
     ctx.run.floorId = floorId;
+    ctx.run.floorIndex = Math.max(0, order.findIndex((f) => f.id === floorId));
     ctx.run.floorTime = 0;
-    ctx.player.revive();
-    ctx.gadgets.resetForRun();
+    ctx.player.revive(options.keepVitals === true);
+    if (!options.keepGadgets) ctx.gadgets.resetForRun();
     ctx.player.teleport(def.playerSpawn.x, def.playerSpawn.z, def.playerSpawn.facing);
     ctx.player.rig.root.visible = true;
     ctx.camera.distance = def.camera?.distance ?? ctx.camera.config.distance;
@@ -322,6 +353,14 @@ export class Game implements IGame {
     this.loop.resetAccumulator();
     ctx.state.set(options.state ?? 'ActionMode');
     ctx.events.emit('runStarted', { floorId, day: ctx.run.day, newGame });
+  }
+
+  resetCareer(): void {
+    const ctx = this.ctx;
+    ctx.save.reset('profile');
+    ctx.upgrades.resetAll();
+    ctx.player.inventory.clear();
+    this.applyProfile();
   }
 
   returnToMenu(): void {
@@ -357,6 +396,9 @@ export class Game implements IGame {
     profile.inventory = ctx.player.inventory.toJSON();
     profile.karmaMultiplier = ctx.run.karmaMultiplier;
     profile.day = ctx.run.day;
+    profile.totalScore = Math.max(0, Math.floor(ctx.run.score));
+    profile.hasVisor = ctx.player.visor.hasVisor;
+    profile.bestCombo = Math.max(profile.bestCombo, ctx.services.score.floorStats.maxCombo);
     ctx.save.commit();
   }
 
@@ -371,6 +413,25 @@ export class Game implements IGame {
     ctx.upgrades.applyAll();
     ctx.player.stats.refill();
     ctx.player.stats.flush();
+  }
+
+  /**
+   * Whom the camera keeps in view: the hero's current target, else the nearest fighting enemy
+   * within the camera's combat radius; null when nobody is near (or outside ActionMode).
+   */
+  private combatFocus(): { x: number; z: number } | null {
+    const ctx = this.ctx;
+    if (ctx.state.current !== 'ActionMode' || !ctx.player.alive) return null;
+    const radius = ctx.camera.config.combatRadius;
+    const hero = ctx.player.position;
+    const target = ctx.player.combat.target;
+    if (target && target.alive && Math.hypot(target.position.x - hero.x, target.position.z - hero.z) <= radius) return target.position;
+    const near = this.focusScratch;
+    near.length = 0;
+    ctx.services.enemies.queryRadius(hero, radius, near);
+    const first = near[0];
+    near.length = 0;
+    return first ? first.position : null;
   }
 
   // ---- loop --------------------------------------------------------------------------------------
@@ -390,13 +451,24 @@ export class Game implements IGame {
     } else {
       // Menus and pause: the input clock follows real time so presses still expire.
       ctx.input.update(dt);
-      if (ctx.state.isPaused && ctx.input.consumePress('pause', 0)) ctx.state.resume();
+      // Esc / Start resumes - unless a screen was opened over the pause screen (settings): then the
+      // same key belongs to that screen (its onCancel closes it).
+      if (ctx.state.isPaused && !ctx.ui?.hasManualScreen() && ctx.input.consumePress('pause', 0)) ctx.state.resume();
     }
     time.alpha = ctx.state.isSimulating && !this._realtimePaused ? Math.min(1, this.loop.alpha) : 1;
     const frozen = ctx.state.isPaused || (this._realtimePaused && ctx.state.isSimulating);
     this.visualUpdate(frozen ? 0 : dt, time.alpha);
     ctx.ui?.update(dt);
-    if (ctx.render && this.renderEnabled) ctx.render.render(ctx.scene, ctx.camera.camera, dt);
+    if (ctx.render && this.renderEnabled) {
+      ctx.render.render(ctx.scene, ctx.camera.camera, dt);
+      if (this.autoQuality && ctx.state.isSimulating && !this._realtimePaused && this.governor.sample(dt)) {
+        const cheaper = cheaperPreset(ctx.render.quality.preset);
+        if (cheaper) {
+          console.info(`[Render] frame rate under 25 fps: quality ${ctx.render.quality.preset} -> ${cheaper}`);
+          ctx.render.setQuality(cheaper);
+        }
+      }
+    }
   }
 
   /** One fixed simulation step. */
@@ -463,11 +535,21 @@ export class Game implements IGame {
       fixedUpdate: (dt) => {
         const look = ctx.input.look;
         const s = this.lookScale;
+        ctx.camera.setCombatFocus(this.combatFocus());
         ctx.camera.fixedUpdate(dt, look.x * s, look.y * s * (this.invertY ? -1 : 1), ctx.input.zoom);
       },
-      frameUpdate: (visualDt, alpha) => ctx.camera.frameUpdate(visualDt, alpha),
+      frameUpdate: (visualDt, alpha) => {
+        ctx.camera.frameUpdate(visualDt, alpha);
+        // Pressed against a wall the camera ends up a step behind the hero: he turns see-through.
+        const opacity = Math.round(ctx.camera.subjectOpacity * 50) / 50;
+        if (opacity !== this.heroOpacity) {
+          this.heroOpacity = opacity;
+          ctx.player.rig.setOpacity(opacity);
+        }
+      },
     });
   }
+  private heroOpacity = 1;
   private lookScale = 1;
   private invertY = false;
 
@@ -499,6 +581,8 @@ export class Game implements IGame {
         break;
       case 'quality': {
         const q = s.get('quality');
+        this.autoQuality = q === 'auto';
+        this.governor.reset();
         ctx.render?.setQuality(q === 'auto' ? RenderSystem.detectPreset() : q);
         break;
       }

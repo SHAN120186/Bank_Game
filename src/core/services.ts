@@ -13,9 +13,11 @@ import type { Vec3 } from './types';
 // ---- audio -------------------------------------------------------------------------------
 
 /**
- * Sound ids are free-form strings: '<group>.<name>'. Ids the foundation already plays:
- * 'ui.click', 'ui.hover', 'ui.back', 'player.dash', 'player.step', 'player.hurt',
- * 'interact.start', 'interact.done', 'level.up'. Unknown ids must be ignored silently.
+ * Sound ids are free-form strings: '<group>.<name>'. Unknown ids must be ignored silently.
+ * The agreed vocabulary - every id the foundation plays and the ids reserved for content - is
+ * SOUND_IDS in src/core/ids.ts; music track ids are MUSIC_TRACKS there.
+ * Music is not started by the foundation: the audio module follows `gameStateChanged`,
+ * `floorLoaded` (FloorDefinition.music names the track), `robberyStarted` and `waveStarted`.
  */
 export type SoundId = string;
 export type AudioBus = 'master' | 'music' | 'sfx';
@@ -96,8 +98,28 @@ export interface VfxKinds {
   shieldHit: true;
   /** Small sparkle for pickups and good deeds. */
   sparkle: true;
-  /** Telegraph marker on the floor for an incoming attack (opts.radius, opts.duration). */
+  /**
+   * Floor marking of an incoming enemy attack. opts: attachTo (the enemy's root, forward = +Z),
+   * shape ('sector' | 'disc' | 'lane'), radius (reach in metres), arc (degrees), duration (the
+   * wind-up). Stop it through the returned handle.
+   */
   telegraph: true;
+  /** "!" over a character that has just noticed the hero (opts.attachTo, opts.height). */
+  alertMark: true;
+  /** Swing trail of a melee attack (opts.attachTo, opts.direction, opts.radius, opts.arc). */
+  swingArc: true;
+  /** Holo-shield bubble around a character (opts.attachTo, opts.radius); stop it through the handle. */
+  shieldBubble: true;
+  /** Electric arc between `position` and opts.target (taser, drone zap). */
+  taserArc: true;
+  /** Glass shattering at a point (opts.direction). */
+  glassBreak: true;
+  /** A pickup being collected (opts.color, opts.text). */
+  pickup: true;
+  /** Static crackle around a jammer (opts.attachTo, opts.radius); stop it through the handle. */
+  jamStatic: true;
+  /** Zip-tie flash on a knocked-out enemy (opts.attachTo). */
+  zipTie: true;
 }
 export type VfxKind = keyof VfxKinds;
 
@@ -122,11 +144,41 @@ export interface VfxOptions {
   crit?: boolean;
   /** Follow this object for the lifetime of the effect. */
   attachTo?: THREE.Object3D;
+  /** Second point for effects that span two (taserArc). */
+  target?: Vec3;
+  /** Height above `position` / the attached object, metres. */
+  height?: number;
+  /** Opening angle in degrees for sector-shaped effects (telegraph, swingArc). */
+  arc?: number;
+  /** Shape of a telegraph. */
+  shape?: 'sector' | 'disc' | 'lane';
+  /** 0..1 progress for effects driven from outside (the telegraph's fill). */
+  progress?: number;
+}
+
+/** A live effect that its owner may end early (attached and looping effects). */
+export interface VfxHandle {
+  /** False once the effect has ended or was stopped. */
+  readonly alive: boolean;
+  /** Ends the effect, fading over `fadeSec` seconds (default: the effect's own fade-out). */
+  stop(fadeSec?: number): void;
+  /** Changes options of a running effect (e.g. `{ progress: 0.6 }` on a telegraph). Optional. */
+  update?(patch: Partial<VfxOptions>): void;
 }
 
 export interface IVfx {
-  /** Spawns a pooled effect. Never throws; unknown kinds are ignored. */
-  spawn(kind: VfxKind, position: Vec3, opts?: VfxOptions): void;
+  /**
+   * Spawns a pooled effect. Never throws; unknown kinds are ignored (null). Returns a handle for
+   * effects that last (attached, looping, long); one-shots may return null.
+   */
+  spawn(kind: VfxKind, position: Vec3, opts?: VfxOptions): VfxHandle | null;
+  /**
+   * True when this implementation draws `kind`. The foundation draws its own plain version of
+   * 'stunStars', 'telegraph', 'alertMark' and 'zipTie' on enemies and hands each of them over to
+   * the VFX service as soon as handles(kind) is true - so a real VFX module replaces them just by
+   * being provided.
+   */
+  handles(kind: VfxKind): boolean;
   /** Advances effects; called once per rendered frame with the visual dt (0 while paused). */
   update(frameDt: number): void;
   /** Removes all live effects (floor unload). */
@@ -135,7 +187,12 @@ export interface IVfx {
 }
 
 export class NullVfx implements IVfx {
-  spawn(_kind: VfxKind, _position: Vec3, _opts?: VfxOptions): void {}
+  spawn(_kind: VfxKind, _position: Vec3, _opts?: VfxOptions): VfxHandle | null {
+    return null;
+  }
+  handles(_kind: VfxKind): boolean {
+    return false;
+  }
   update(_frameDt: number): void {}
   clear(): void {}
   dispose(): void {}
@@ -231,7 +288,17 @@ export interface ARMarkerSpec {
   minimap?: boolean;
   /** Hide beyond this distance from the camera (metres). */
   maxDistance?: number;
+  /** Id of the combatant the marker belongs to (enemies, colleagues): maps a marker back to its entity. */
+  entityId?: number;
+  /**
+   * What the marker says about its subject right now. 'idle' (default); 'open': act now (a weak
+   * point that can be hit, an unlocked exit); 'warn': danger (an enemy winding up, a jammer);
+   * 'done': finished (a freed colleague, a disarmed trap). Layers show it with shape, not colour alone.
+   */
+  state?: ARMarkerStateId;
 }
+
+export type ARMarkerStateId = 'idle' | 'open' | 'warn' | 'done';
 
 export interface ARMarkerHandle {
   readonly id: number;

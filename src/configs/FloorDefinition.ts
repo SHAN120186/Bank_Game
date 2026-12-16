@@ -39,6 +39,12 @@ export interface FloorSurfaces {
   ceiling: MaterialId | null;
   /** Room height in metres (walls default to it, the camera stays below it). */
   ceilingHeight: number;
+  /**
+   * Height the camera never rises above, metres. Set it just under the lowest thing that hangs
+   * over the walkable area (pendant lamps, signs) so the camera never ends up inside one.
+   * Default: ceilingHeight - 0.35.
+   */
+  cameraHeight?: number;
   /** Ground material outside the bounds (seen through doors and windows); null for none. */
   outside?: MaterialId | null;
 }
@@ -137,6 +143,11 @@ export interface InteractablePlacement {
   y?: number;
   rot?: number;
   params?: Record<string, unknown>;
+  /**
+   * True: when the kind is not registered the placement is skipped with a warning instead of
+   * failing the floor build. For things another module adds later (a floor may name them already).
+   */
+  optional?: boolean;
 }
 
 export type ColleagueRole = 'teller' | 'guard' | 'manager' | 'barista' | 'clerk' | 'customer';

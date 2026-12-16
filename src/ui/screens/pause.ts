@@ -12,7 +12,7 @@ const pause: UIScreenDefinition = {
     const resume = ui.button('menu.resume', () => ctx.state.resume());
     resume.dataset.autofocus = '';
     resume.dataset.action = 'resume';
-    const toMenu = ui.button('menu.toMenu', () => ctx.game.returnToMenu(), 'ft-btn ft-btn-secondary');
+    const toMenu = ui.button('menu.toMenu', () => ctx.services.flow.returnToMenu(), 'ft-btn ft-btn-secondary');
     toMenu.dataset.action = 'menu';
     const column = ui.el('div', 'ft-column');
     column.append(resume, toMenu);

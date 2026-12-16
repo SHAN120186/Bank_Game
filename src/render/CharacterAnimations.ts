@@ -527,24 +527,25 @@ function interact(pose: Pose, a: AnimContext): void {
 
 /** Dizzy standing sway (staggered enemy). */
 function stunned(pose: Pose, a: AnimContext): void {
+  // Slumped and swaying: head down, knees bent, arms hanging loose.
   const t = a.time + a.seed * 3;
   const s = Math.sin(t * 3.2);
   const c = Math.cos(t * 3.2);
-  pose.rot('hips', 0, 0, 0.05 * s);
-  pose.rot('spine', 0.18 + 0.06 * c, 0, 0.12 * s);
-  pose.rot('chest', 0.1, 0, 0.06 * s);
-  pose.rot('neck', 0.15);
-  pose.rot('head', 0.2 + 0.1 * c, 0.2 * s, 0.22 * s);
-  pose.rot('shoulderL', 0.1 + 0.1 * c, 0, 0.2);
-  pose.rot('shoulderR', 0.1 - 0.1 * c, 0, -0.2);
-  pose.rot('elbowL', -0.3);
-  pose.rot('elbowR', -0.3);
-  pose.rot('hipL', -0.18, 0, 0.1);
-  pose.rot('hipR', -0.18, 0, -0.1);
-  pose.rot('kneeL', 0.38);
-  pose.rot('kneeR', 0.38);
-  pose.hipsY = -0.07;
-  pose.hipsX = 0.03 * s;
+  pose.rot('hips', 0, 0, 0.09 * s);
+  pose.rot('spine', 0.4 + 0.08 * c, 0, 0.2 * s);
+  pose.rot('chest', 0.22, 0, 0.1 * s);
+  pose.rot('neck', 0.3);
+  pose.rot('head', 0.42 + 0.12 * c, 0.24 * s, 0.26 * s);
+  pose.rot('shoulderL', 0.35 + 0.14 * c, 0, 0.12);
+  pose.rot('shoulderR', 0.35 - 0.14 * c, 0, -0.12);
+  pose.rot('elbowL', -0.12);
+  pose.rot('elbowR', -0.12);
+  pose.rot('hipL', -0.34, 0, 0.12);
+  pose.rot('hipR', -0.34, 0, -0.12);
+  pose.rot('kneeL', 0.66);
+  pose.rot('kneeR', 0.66);
+  pose.hipsY = -0.15;
+  pose.hipsX = 0.06 * s;
 }
 
 function handsUp(pose: Pose, a: AnimContext): void {

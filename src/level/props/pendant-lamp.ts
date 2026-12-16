@@ -1,4 +1,5 @@
 import { PALETTE } from '../../render/materials';
+import { CollisionLayer } from '../CollisionWorld';
 import { defineProp } from '../LevelBuilder';
 
 export interface PendantLampParams {
@@ -16,7 +17,10 @@ export interface PendantLampParams {
   pool: number;
 }
 
-/** Brass pendant lamp hanging from the ceiling. No collider. */
+/**
+ * Brass pendant lamp hanging from the ceiling. Nothing walks into it; its only collider is for
+ * the camera, from the bottom of the lamp up, so an orbiting camera never ends up inside the shade.
+ */
 export default defineProp<PendantLampParams>(
   'pendantLamp',
   { drop: 2.4, size: 1, style: 'cone', intensity: 55, priority: 0, pool: 3.2 },
@@ -36,6 +40,8 @@ export default defineProp<PendantLampParams>(
       pb.cylinder('lampGlow', 0.4 * s, 0.4 * s, 0.02, 0, y - 0.3 * s, 0, { segments: 16, castShadow: false });
       pb.sphere('lampGlow', 0.13 * s, 0, y - 0.3 * s, 0, { segments: 10, castShadow: false });
     }
+    const bottom = y - (p.style === 'globe' ? 0.75 : 0.45) * s;
+    pb.collideCircle((p.style === 'globe' ? 0.32 : 0.5) * s, 0, 0, { y: bottom, h: H - bottom, layers: CollisionLayer.Camera, tag: 'lamp' });
     if (p.pool > 0) pb.plane('lightPool', p.pool * 2, p.pool * 2, 0, 0.04, 0, { castShadow: false, receiveShadow: false });
     if (p.intensity > 0) {
       pb.light({ type: 'point', x: 0, y: y - 0.55 * s, z: 0, color: PALETTE.lampWarm, intensity: p.intensity, distance: 13, decay: 2, priority: p.priority });

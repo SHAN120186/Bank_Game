@@ -2,6 +2,9 @@ import type { ButtonAction } from '../../core/Input';
 import type { TouchSource } from '../../core/input/TouchSource';
 import type { HudWidget, HudWidgetDefinition } from '../UIRoot';
 
+/** Label sizes tried in turn until the word fits its round button. */
+const LABEL_SIZES = [14, 13, 12] as const;
+
 const BUTTONS: ReadonlyArray<{ action: ButtonAction; labelKey: string }> = [
   { action: 'visor', labelKey: 'hud.touch.visor' },
   { action: 'attackHeavy', labelKey: 'hud.touch.heavy' },
@@ -29,6 +32,20 @@ const touchControls: HudWidgetDefinition = {
 
     const source = (): TouchSource | undefined => ctx.input.getSource<TouchSource>('touch');
     const grid = ui.el('div', 'ft-touch-buttons');
+    const buttons: HTMLButtonElement[] = [];
+    let needsFit = true;
+    /** Shrinks each label until it fits; a longer translation never spills out of its button. */
+    const fit = (): void => {
+      for (const b of buttons) {
+        for (const size of LABEL_SIZES) {
+          b.style.fontSize = `${size}px`;
+          if (b.scrollWidth <= b.clientWidth) break;
+        }
+      }
+    };
+    const offLanguage = ctx.events.on('languageChanged', () => {
+      needsFit = true;
+    });
     for (const { action, labelKey } of BUTTONS) {
       const b = ui.el('button', 'ft-touch-btn');
       b.type = 'button';
@@ -43,6 +60,7 @@ const touchControls: HudWidgetDefinition = {
       b.addEventListener('touchend', set(false), { passive: false });
       b.addEventListener('touchcancel', set(false), { passive: false });
       grid.append(b);
+      buttons.push(b);
     }
     const pause = ui.button('hud.touch.pause', () => ctx.state.togglePause(), 'ft-btn ft-btn-secondary ft-btn-small ft-touch-pause');
     element.append(stick, grid, pause);
@@ -50,6 +68,10 @@ const touchControls: HudWidgetDefinition = {
     return {
       element,
       update(): void {
+        if (needsFit && element.isConnected) {
+          needsFit = false;
+          fit();
+        }
         const s = source()?.stick;
         if (!s || !s.active) {
           if (!stick.hidden) stick.hidden = true;
@@ -59,6 +81,9 @@ const touchControls: HudWidgetDefinition = {
         stick.style.left = `${s.originX}px`;
         stick.style.top = `${s.originY}px`;
         knob.style.transform = `translate(${(s.x * 40).toFixed(1)}px, ${(-s.y * 40).toFixed(1)}px)`;
+      },
+      dispose(): void {
+        offLanguage();
       },
     };
   },

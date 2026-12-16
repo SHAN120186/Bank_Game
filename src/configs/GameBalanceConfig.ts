@@ -72,6 +72,71 @@ export interface GameBalanceConfig {
   dayRewardStep: number;
   /** Enemy stat growth per enemy level (health and damage): 1 + this * (level - 1). */
   enemyStatPerLevel: number;
+
+  // ---- fights (ours) -----------------------------------------------------------------------------
+  /** Seconds of mercy invulnerability after the hero takes a hit. */
+  playerMercyInvulnerability: number;
+  /** Seconds the hero staggers (cannot move or attack) after taking a hit. */
+  playerHurtStagger: number;
+  /** How many attack tokens exist: the limit on enemies attacking at the same time. */
+  enemyAttackTokens: number;
+  /** Enemies without a token keep about this far from the hero and circle. */
+  enemyCircleDistance: number;
+  /** An enemy that is not looking at the hero still notices him this close. */
+  enemyProximitySense: number;
+  /** A chasing enemy alerts allies within this radius. */
+  enemyAlertShoutRadius: number;
+  /** Seconds a knocked-out enemy lies before it is zip-tied, and then before it fades away. */
+  enemyDownedTieDelay: number;
+  enemyDownedFadeDelay: number;
+  enemyDownedFadeTime: number;
+  /** Default seconds between enemies of one wave group. */
+  waveSpawnInterval: number;
+  /** Seconds of calm between a cleared wave and the next one's own startDelay. */
+  waveIntermission: number;
+  /** Seconds between the hero's knock-out and the GameOver screen. */
+  gameOverDelay: number;
+  /** Seconds of invulnerability after flow.respawn() stands the hero up. */
+  respawnInvulnerability: number;
+  /** A reflected projectile flies back this many times faster than it came. */
+  projectileReflectSpeed: number;
+  /** Seconds before the end of a wind-up at which a melee lunge starts. */
+  enemyLungeTime: number;
+  /** Fraction of a wind-up during which the enemy still turns with its target. */
+  enemyWindupTracking: number;
+  /** Seconds between two path searches of one enemy. */
+  enemyRepathInterval: number;
+  /** Seconds an enemy may take to walk in through its entry door before it is placed inside. */
+  enemyEntryTimeout: number;
+  /** How often a wave enemy that lost the hero is told where he is now, seconds. */
+  enemySearchTipInterval: number;
+  /**
+   * While more than one enemy is on its feet, each attack cooldown is stretched or shortened by
+   * up to this fraction (seeded RNG), so the enemies of a group do not swing in step and two
+   * seeds give two different fights. A lone enemy keeps its exact cooldown.
+   */
+  enemyCooldownJitter: number;
+  /** After one enemy starts an attack, no other enemy starts one for this many seconds. */
+  enemyAttackStagger: number;
+  /** A melee enemy that cannot see its target keeps walking until it is this close (edge to edge). */
+  enemyBlindApproachGap: number;
+  /** Two enemies never appear at the same door closer together than this, seconds. */
+  waveEntrySpacing: number;
+  /** Coffee machine: stamina restored, reach in metres, hold time in seconds. */
+  coffeeMachineStamina: number;
+  coffeeMachineRange: number;
+  coffeeMachineHold: number;
+  /** Exit lift: reach in metres and hold time in seconds. */
+  exitLiftRange: number;
+  exitLiftHold: number;
+
+  // ---- karma (ours; the TZ gives only the 1.0..3.0 range) ---------------------------------------
+  /** Karma added by one good deed of weight 1. */
+  karmaGoodDeed: number;
+  /** Karma removed by one bad deed of weight 1. */
+  karmaBadDeed: number;
+  /** Base score of rescuing a colleague. */
+  rescueScore: number;
 }
 
 export const GAME_BALANCE: Readonly<GameBalanceConfig> = Object.freeze({
@@ -111,4 +176,37 @@ export const GAME_BALANCE: Readonly<GameBalanceConfig> = Object.freeze({
   dayWaveSizeCap: 2.5,
   dayRewardStep: 0.5,
   enemyStatPerLevel: 0.08,
+
+  playerMercyInvulnerability: 0.6,
+  playerHurtStagger: 0.22,
+  enemyAttackTokens: 2,
+  enemyCircleDistance: 3.4,
+  enemyProximitySense: 2.5,
+  enemyAlertShoutRadius: 9,
+  enemyDownedTieDelay: 1.4,
+  enemyDownedFadeDelay: 2.2,
+  enemyDownedFadeTime: 0.8,
+  waveSpawnInterval: 0.8,
+  waveIntermission: 2,
+  gameOverDelay: 1.5,
+  respawnInvulnerability: 2,
+  projectileReflectSpeed: 1.25,
+  enemyLungeTime: 0.16,
+  enemyWindupTracking: 0.7,
+  enemyRepathInterval: 0.4,
+  enemyEntryTimeout: 8,
+  enemySearchTipInterval: 4,
+  enemyCooldownJitter: 0.18,
+  enemyAttackStagger: 0.35,
+  enemyBlindApproachGap: 0.15,
+  waveEntrySpacing: 0.45,
+  coffeeMachineStamina: 30,
+  coffeeMachineRange: 1.9,
+  coffeeMachineHold: 0.6,
+  exitLiftRange: 2.2,
+  exitLiftHold: 0.5,
+
+  karmaGoodDeed: 0.1,
+  karmaBadDeed: 0.15,
+  rescueScore: 150,
 });

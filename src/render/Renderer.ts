@@ -26,10 +26,13 @@ export const QUALITY_PRESETS: Readonly<Record<QualityPreset, QualitySettings>> =
     preset: 'low',
     shadows: false,
     shadowMapSize: 0,
-    pixelRatioCap: 1,
+    // Above 1 so that a phone screen (device pixel ratio 2-3) does not look blocky; the
+    // cheap preset has no shadows or post pass to pay for, so the extra pixels are affordable.
+    pixelRatioCap: 1.25,
     postFx: false,
     maxPointLights: 0,
-    envMap: false,
+    // Kept on: without it brass and steel (metalness 1) render black.
+    envMap: true,
     lightShafts: true,
     anisotropy: 1,
   },
@@ -197,6 +200,21 @@ export class RenderSystem {
     this.renderer.setSize(w, h, false);
     this.pipeline?.setSize(w, h, pr);
     this.events.emit('viewportResized', { width: w, height: h, pixelRatio: pr });
+  }
+
+  /**
+   * Compiles the shaders of everything under `object` now, so that the first time it comes into
+   * view costs no hitch. Call it when content is added outside a floor load (an enemy body, an
+   * effect pool); floors are warmed by the game. `scene` supplies the lights and fog the shaders
+   * are built for. Never throws.
+   */
+  prewarm(object: THREE.Object3D, camera: THREE.Camera, scene?: THREE.Scene): void {
+    try {
+      if (scene && object !== scene) this.renderer.compile(object, camera, scene);
+      else this.renderer.compile(object, camera);
+    } catch (error) {
+      console.warn('[Render] shader pre-warm failed; shaders compile on first use', error);
+    }
   }
 
   render(scene: THREE.Scene, camera: THREE.Camera, frameDt: number): void {

@@ -44,6 +44,7 @@ export class PlayerController {
   private sprintExhausted = false;
   private dashTimeLeft = 0;
   private dashCooldown = 0;
+  private dashQueued = false;
   private dashDirX = 0;
   private dashDirZ = 1;
   private invulnerableLeft = 0;
@@ -146,6 +147,15 @@ export class PlayerController {
   }
   private pendingFace: number | null = null;
 
+  /**
+   * Starts a dash at the next step even if the buffered press has run out by then. Used by the
+   * attack's dash-cancel, which consumes the press itself, so that cancel and dash are one action.
+   * The usual conditions (stamina, cooldown, movement not locked) still apply at that step.
+   */
+  queueDash(): void {
+    this.dashQueued = true;
+  }
+
   /** Grants invulnerability for at least `seconds` from now. */
   setInvulnerable(seconds: number): void {
     this.invulnerableLeft = Math.max(this.invulnerableLeft, seconds);
@@ -205,8 +215,10 @@ export class PlayerController {
     const wishLen = Math.min(1, Math.hypot(wishX, wishZ));
     const hasInput = wishLen > 0.08;
 
-    // ---- dash start (buffered press) ----
-    if (!locked && this.dashEnabled && this.dashTimeLeft <= 0 && input.wasPressed('dash')) {
+    // ---- dash start (buffered press, or one queued by an attack's dash-cancel) ----
+    const dashQueued = this.dashQueued;
+    this.dashQueued = false;
+    if (!locked && this.dashEnabled && this.dashTimeLeft <= 0 && (dashQueued || input.wasPressed('dash'))) {
       const cost = stats.get('dashStaminaCost');
       if (this.dashCooldown <= 0 && stats.stamina + 1e-9 >= cost) {
         input.consume('dash');
