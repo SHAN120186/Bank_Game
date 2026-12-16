@@ -17,6 +17,7 @@ export default {
   lookSensitivity: { label: 'Camera sensitivity' },
   invertY: { label: 'Invert vertical look' },
   pointerLock: { label: 'Capture the cursor', desc: 'The camera follows the mouse without holding a button. Esc releases the cursor.' },
+  haptics: { label: 'Vibration', desc: 'A short vibration on hits and button presses where the device supports it.' },
   reduceFlashing: { label: 'Reduce flashing', desc: 'Removes sharp flashes and visor flicker.' },
   on: 'On',
   off: 'Off',

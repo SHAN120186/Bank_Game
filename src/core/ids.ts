@@ -212,4 +212,4 @@ export type KnownSpawnTag = (typeof SPAWN_TAGS)[number];
 export const COLLIDER_TAGS = ['wall', 'glass', 'counter', 'column', 'door', 'plant', 'prop'] as const;
 
 /** `save.getModule(id)` / `setModule(id, data)` bags, one per module, so nobody collides. */
-export const SAVE_MODULE_IDS = ['flow', 'audio', 'ui', 'gadgets', 'upgrades', 'leaderboard', 'tutorial'] as const;
+export const SAVE_MODULE_IDS = ['flow', 'audio', 'ui', 'gadgets', 'upgrades', 'leaderboard', 'tutorial', 'platform'] as const;

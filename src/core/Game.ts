@@ -29,9 +29,18 @@ import { ScriptedSource } from './input/ScriptedSource';
 import { TouchSource } from './input/TouchSource';
 import { Loc } from './Loc';
 import { FIXED_DT, FixedLoop } from './Loop';
+import { WebPlatform, type HapticKind } from './platform';
 import { createRegistries, discoverPlugins, registerLocales } from './registries';
 import { Rng } from './Rng';
-import { LocalStorageSaveSystem, safeLocalStorage, type ISaveSystem, type KeyValueStorage, type QualityPreset } from './SaveSystem';
+import {
+  LocalStorageSaveSystem,
+  safeLocalStorage,
+  type ISaveSystem,
+  type KeyValueStorage,
+  type QualityPreset,
+  type SaveAdoptResult,
+  type SettingsData,
+} from './SaveSystem';
 import { Settings } from './Settings';
 import { SystemManager, SystemOrder, type GamePlugin } from './Systems';
 import type { Disposer, Lang } from './types';
@@ -57,6 +66,14 @@ export interface GameOptions {
   noAutoPlugins?: boolean;
 }
 
+export interface PrepareOptions {
+  /** Longest wait for the plugins' prepare() promises, real milliseconds. Default 2500. */
+  timeoutMs?: number;
+}
+
+/** Default of PrepareOptions.timeoutMs. */
+export const PREPARE_TIMEOUT_MS = 2500;
+
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
 /**
@@ -75,6 +92,12 @@ export class Game implements IGame {
   private readonly autoPlugins: boolean;
   private timer: THREE.Timer | null = null;
   private booted = false;
+  private wired = false;
+  private prepared = false;
+  private plugins: GamePlugin[] = [];
+  /** The browser tab is hidden / the host deactivated the app (see setAppActive). */
+  private docHidden = false;
+  private hostInactive = false;
   private running = false;
   private _realtimePaused = false;
   /** False once a simulation step has run on the loaded floor (then a new run rebuilds it). */
@@ -146,7 +169,7 @@ export class Game implements IGame {
       render,
       ui: null,
       run,
-      debug: { snapshotProviders: new Map(), commands: new Map() },
+      debug: { snapshotProviders: new Map(), commands: new Map(), bareFloors: false },
       game: this,
       level: null,
       nextEntityId: () => this.nextId++,
@@ -161,7 +184,12 @@ export class Game implements IGame {
     if (canvas && options.uiRoot) ctx.ui = new UIRoot(options.uiRoot, ctx);
     // Until a flow director is installed the menu buttons start runs directly.
     ctx.services.provide('flow', new NullFlowDirector(this));
-    ctx.services.provide('leaderboard', new SaveLeaderboard(save, events));
+    ctx.services.provide('leaderboard', new SaveLeaderboard(save, events, () => ctx.services.platform.displayName));
+    if (canvas) ctx.services.provide('platform', new WebPlatform(canvas.ownerDocument.defaultView));
+    ctx.debug.snapshotProviders.set('platform', () => {
+      const p = ctx.services.platform;
+      return { id: p.id, touchPrimary: p.isTouchPrimary, displayName: p.displayName, safeArea: { ...p.safeArea }, appActive: this.appActive, saveRevision: ctx.save.data.revision };
+    });
 
     // Up to ten steps per frame: the simulation keeps real-time speed down to 6 fps (a step costs
     // far less than a frame), below that it slows down instead of spiralling.
@@ -174,12 +202,77 @@ export class Game implements IGame {
   // ---- boot --------------------------------------------------------------------------------------
 
   /**
-   * Installs plugins, starts the systems and the UI, applies the saved profile and enters the
-   * main menu with the first floor as a backdrop. Call once.
+   * Boot runs in three steps:
+   *   1. the plugins are installed (their services and systems exist from here on);
+   *   2. every plugin's prepare() runs - `await game.prepare()` waits for the promises they return;
+   *   3. boot(): systems start, the saved profile is applied, the UI starts, the main menu opens
+   *      over the first floor, and the platform is told the game is ready.
+   * boot() does steps 1 and 2 itself when they have not happened yet (without waiting for
+   * promises), so `new Game(...).boot()` stays a complete synchronous start.
+   */
+  async prepare(options: PrepareOptions = {}): Promise<void> {
+    this.wire();
+    if (this.prepared) return;
+    const pending = this.runPrepareHooks();
+    if (pending.length === 0) return;
+    const timeoutMs = Math.max(0, options.timeoutMs ?? PREPARE_TIMEOUT_MS);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), timeoutMs);
+    });
+    const outcome = await Promise.race([Promise.all(pending).then(() => 'done' as const), timeout]);
+    if (timer !== undefined) clearTimeout(timer);
+    if (outcome === 'timeout') console.warn(`[Game] plugins were still preparing after ${timeoutMs} ms; starting without waiting for them`);
+  }
+
+  /**
+   * Installs plugins (unless prepare() already did), starts the systems and the UI, applies the
+   * saved profile and enters the main menu with the first floor as a backdrop. Call once.
    */
   boot(): void {
     if (this.booted) return;
+    this.wire();
+    if (!this.prepared) this.runPrepareHooks();
     this.booted = true;
+    const ctx = this.ctx;
+
+    ctx.systems.start(ctx);
+    this.applyProfile();
+    ctx.ui?.start();
+
+    const doc = ctx.render?.canvas.ownerDocument;
+    if (doc) {
+      const onVisibility = (): void => {
+        this.docHidden = doc.hidden;
+        this.refreshAppActive();
+      };
+      doc.addEventListener('visibilitychange', onVisibility);
+      this.disposers.push(() => doc.removeEventListener('visibilitychange', onVisibility));
+    }
+    this.disposers.push(
+      ctx.events.on('gameStateChanged', ({ from, to }) => {
+        this.loop.resetAccumulator();
+        ctx.services.audio.setPaused(to === 'Paused' || !this.appActive);
+        // Between menus and play no press carries over (see InputManager.clearPresses).
+        const playing = (s: GameState | null): boolean => s !== null && SIMULATED_STATES.includes(s);
+        if (!(playing(from) && playing(to))) ctx.input.clearPresses();
+      }),
+    );
+    this.wireHaptics();
+
+    ctx.state.start('MainMenu');
+    this.showMenuBackdrop();
+    try {
+      ctx.services.platform.ready();
+    } catch (error) {
+      console.warn('[Game] platform.ready() threw', error);
+    }
+  }
+
+  /** Step 1 of boot: listeners of the game itself, plugins, saved settings. Runs once. */
+  private wire(): void {
+    if (this.wired) return;
+    this.wired = true;
     const ctx = this.ctx;
 
     this.disposers.push(
@@ -192,6 +285,7 @@ export class Game implements IGame {
 
     const plugins: GamePlugin[] = [...(this.autoPlugins ? discoverPlugins() : []), ...this.extraPlugins];
     plugins.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    this.plugins = plugins;
     for (const plugin of plugins) {
       try {
         const dispose = plugin.install(ctx);
@@ -201,38 +295,32 @@ export class Game implements IGame {
       }
     }
 
-    // After the plugins, so the services they provided (audio, visor FX) receive the saved settings.
+    // After the plugins, so the services they provided (audio, visor FX, platform) receive the saved settings.
     this.applySetting('reduceFlashing');
     this.applySetting('masterVolume');
     this.applySetting('musicVolume');
     this.applySetting('sfxVolume');
     this.applySetting('lookSensitivity');
+    this.applySetting('haptics');
+    // The platform may know better than the browser's media queries (an embedded web view on a phone).
+    if (ctx.services.platform.isTouchPrimary) ctx.input.setDevice('touch');
+  }
 
-    ctx.systems.start(ctx);
-    this.applyProfile();
-    ctx.ui?.start();
-
-    const doc = ctx.render?.canvas.ownerDocument;
-    if (doc) {
-      const onVisibility = (): void => {
-        if (doc.hidden && ctx.state.isSimulating) ctx.state.pause();
-        ctx.services.audio.setPaused(doc.hidden || ctx.state.isPaused);
-      };
-      doc.addEventListener('visibilitychange', onVisibility);
-      this.disposers.push(() => doc.removeEventListener('visibilitychange', onVisibility));
+  /** Step 2 of boot: calls every plugin's prepare() once, in plugin order. Returns the promises still running. */
+  private runPrepareHooks(): Array<Promise<void>> {
+    this.prepared = true;
+    const pending: Array<Promise<void>> = [];
+    for (const plugin of this.plugins) {
+      if (!plugin.prepare) continue;
+      const failed = (error: unknown): void => console.warn(`[Game] plugin "${plugin.id}" failed to prepare; starting without it`, error);
+      try {
+        const result = plugin.prepare(this.ctx);
+        if (result && typeof result.then === 'function') pending.push(result.then(undefined, failed));
+      } catch (error) {
+        failed(error);
+      }
     }
-    this.disposers.push(
-      ctx.events.on('gameStateChanged', ({ from, to }) => {
-        this.loop.resetAccumulator();
-        ctx.services.audio.setPaused(to === 'Paused');
-        // Between menus and play no press carries over (see InputManager.clearPresses).
-        const playing = (s: GameState | null): boolean => s !== null && SIMULATED_STATES.includes(s);
-        if (!(playing(from) && playing(to))) ctx.input.clearPresses();
-      }),
-    );
-
-    ctx.state.start('MainMenu');
-    this.showMenuBackdrop();
+    return pending;
   }
 
   /** Starts the realtime loop (no-op in headless mode). */
@@ -400,6 +488,39 @@ export class Game implements IGame {
     profile.hasVisor = ctx.player.visor.hasVisor;
     profile.bestCombo = Math.max(profile.bestCombo, ctx.services.score.floorStats.maxCombo);
     ctx.save.commit();
+  }
+
+  adoptSave(text: string, options: { force?: boolean } = {}): SaveAdoptResult {
+    const ctx = this.ctx;
+    if (this.booted && ctx.state.current !== 'MainMenu') return 'busy';
+    const before = ctx.settings.all() as unknown as Record<string, unknown>;
+    const result = ctx.save.adopt(text, options);
+    if (result !== 'adopted') return result;
+    ctx.settings.useDescriptors(ctx.registries.settings);
+    const after = ctx.settings.all() as unknown as Record<string, unknown>;
+    for (const key of Object.keys(after)) {
+      if (after[key] === before[key]) continue;
+      ctx.events.emit('settingsChanged', { key: key as keyof SettingsData, value: after[key] as SettingsData[keyof SettingsData] });
+    }
+    // Before boot the profile is applied by boot itself (the systems are not started yet).
+    if (this.booted) this.applyProfile();
+    ctx.events.emit('saveAdopted', { revision: ctx.save.data.revision });
+    return result;
+  }
+
+  get appActive(): boolean {
+    return !this.docHidden && !this.hostInactive;
+  }
+
+  setAppActive(active: boolean): void {
+    this.hostInactive = !active;
+    this.refreshAppActive();
+  }
+
+  back(): void {
+    // What the Esc key is bound to (see KeyboardMouseSource): pause in play, cancel in screens.
+    this.scripted.press('pause');
+    this.scripted.press('cancel');
   }
 
   /** Applies the saved profile to the hero (boot, after loading or resetting a save). */
@@ -604,9 +725,48 @@ export class Game implements IGame {
         this.lookScale = s.get('lookSensitivity');
         this.invertY = s.get('invertY');
         break;
+      case 'haptics':
+        ctx.services.platform.setHapticsEnabled(s.get('haptics'));
+        break;
       default:
         break;
     }
+  }
+
+  /** Pauses and mutes when the tab is hidden or the host deactivated the app; unmutes when it is back. */
+  private refreshAppActive(): void {
+    const ctx = this.ctx;
+    const active = this.appActive;
+    if (active === this.lastAppActive) return;
+    this.lastAppActive = active;
+    if (!active && ctx.state.started && ctx.state.isSimulating) ctx.state.pause();
+    ctx.services.audio.setPaused(!active || ctx.state.isPaused);
+    ctx.events.emit('appActiveChanged', { active });
+  }
+  private lastAppActive = true;
+
+  /** Vibration feedback for the moments that matter; the platform decides whether anything is felt. */
+  private wireHaptics(): void {
+    const ctx = this.ctx;
+    const pulse = (kind: HapticKind): void => {
+      try {
+        ctx.services.platform.haptic(kind);
+      } catch {
+        /* feedback must never break the game */
+      }
+    };
+    this.disposers.push(
+      ctx.events.on('attackHit', ({ attack, result }) => {
+        if (result.applied > 0) pulse(attack === 'heavy' || result.info.isCrit ? 'medium' : 'light');
+      }),
+      ctx.events.on('playerDamaged', ({ applied }) => {
+        if (applied > 0) pulse('heavy');
+      }),
+      ctx.events.on('playerDefeated', () => pulse('error')),
+      ctx.events.on('floorCleared', () => pulse('success')),
+      ctx.events.on('playerLevelUp', () => pulse('success')),
+      ctx.events.on('gadgetFailed', () => pulse('warning')),
+    );
   }
 
   private applyQuality(quality: QualitySettings): void {
@@ -614,6 +774,18 @@ export class Game implements IGame {
     ctx.lights.setQuality(quality);
     ctx.level?.setQuality(quality);
     if (ctx.render) ctx.render.renderer.shadowMap.needsUpdate = true;
+  }
+
+  /**
+   * Debug: the loaded floor no longer matches what would be built now (`ctx.debug.bareFloors` or a
+   * registry changed). Behind the main menu the backdrop is rebuilt at once; during a run the floor
+   * stays as it is and the next run start or floor load builds it anew.
+   */
+  invalidateFloor(): void {
+    const ctx = this.ctx;
+    if (!ctx.level) return;
+    this.levelPristine = false;
+    if (ctx.state.started && ctx.state.current === 'MainMenu') this.showMenuBackdrop();
   }
 
   /** Switches the game state from outside the normal flow (debug API). */

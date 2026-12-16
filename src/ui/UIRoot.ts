@@ -2,6 +2,7 @@ import type { GameContext } from '../core/GameContext';
 import type { GameState } from '../core/GameStateManager';
 import { isTextEntry } from '../core/input/KeyboardMouseSource';
 import type { LocParams } from '../core/Loc';
+import type { SafeAreaInsets } from '../core/platform';
 import type { RegistryEntry } from '../core/Registry';
 import type { Disposer } from '../core/types';
 
@@ -156,9 +157,27 @@ export class UIRoot {
     for (const def of ctx.registries.screens.all()) this.registerScreen(def);
     for (const def of ctx.registries.hudWidgets.all()) this.registerHudWidget(def);
     this.root.lang = ctx.loc.lang;
+    this.applySafeArea(ctx.services.platform.safeArea);
+    // For stylesheets: the device in the player's hands, the game state, the visor and the host,
+    // as attributes of the UI root - `.ft-ui[data-device='touch'] .my-widget { ... }`.
+    const data = this.root.dataset;
+    data.device = ctx.input.lastDevice;
+    data.platform = ctx.services.platform.id;
+    data.visor = ctx.player.stats.isVisorActive ? 'on' : 'off';
+    if (ctx.state.started) data.state = ctx.state.current;
     this.disposers.push(
-      ctx.events.on('gameStateChanged', ({ to, payload }) => this.applyState(to, payload)),
+      ctx.events.on('gameStateChanged', ({ to, payload }) => {
+        data.state = to;
+        this.applyState(to, payload);
+      }),
       ctx.events.on('languageChanged', ({ lang }) => this.onLanguageChanged(lang)),
+      ctx.events.on('safeAreaChanged', (insets) => this.applySafeArea(insets)),
+      ctx.events.on('inputDeviceChanged', ({ device }) => {
+        data.device = device;
+      }),
+      ctx.events.on('visorToggled', ({ active }) => {
+        data.visor = active ? 'on' : 'off';
+      }),
     );
     const onKey = (e: KeyboardEvent): void => this.onKeyDown(e);
     this.root.addEventListener('keydown', onKey);
@@ -361,6 +380,7 @@ export class UIRoot {
     b.addEventListener('click', (event) => {
       this.ctx.services.audio.unlock();
       this.sound('ui.click');
+      this.ctx.services.platform.haptic('select');
       try {
         onClick(event);
       } catch (error) {
@@ -485,6 +505,19 @@ export class UIRoot {
     }
     for (const e of this.screens.values()) e.screen?.onLanguageChanged?.();
     for (const e of this.widgets.values()) e.widget?.onLanguageChanged?.();
+  }
+
+  /**
+   * Platform insets (a host's header, a notch) as CSS variables on the UI root; base.css adds
+   * them to the padding of the HUD and of every screen (`--ft-pad-top` and friends).
+   */
+  private applySafeArea(insets: Readonly<SafeAreaInsets>): void {
+    const px = (v: number): string => `${Number.isFinite(v) && v > 0 ? Math.round(v) : 0}px`;
+    const style = this.root.style;
+    style.setProperty('--ft-inset-top', px(insets.top));
+    style.setProperty('--ft-inset-right', px(insets.right));
+    style.setProperty('--ft-inset-bottom', px(insets.bottom));
+    style.setProperty('--ft-inset-left', px(insets.left));
   }
 
   private applyBinding(b: TextBinding): void {

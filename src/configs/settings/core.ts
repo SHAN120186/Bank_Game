@@ -115,6 +115,18 @@ const core: SettingDescriptor[] = [
     visibleWhen: (ctx) => ctx.input.lastDevice !== 'touch',
   }),
   defineSetting({
+    id: 'haptics',
+    key: 'haptics',
+    order: 33,
+    group: 'controls',
+    control: 'toggle',
+    labelKey: 'settings.haptics.label',
+    descKey: 'settings.haptics.desc',
+    defaultValue: true,
+    // Only where a finger is the main pointer: a desktop has nothing to vibrate.
+    visibleWhen: (ctx) => ctx.services.platform.isTouchPrimary || ctx.input.lastDevice === 'touch',
+  }),
+  defineSetting({
     id: 'reduceFlashing',
     key: 'reduceFlashing',
     order: 40,

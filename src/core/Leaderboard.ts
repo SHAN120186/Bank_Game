@@ -28,6 +28,11 @@ export interface ILeaderboard {
   readonly capacity: number;
   /** A finished run whose score qualifies and still waits for a name; null otherwise. */
   readonly pending: LeaderboardCandidate | null;
+  /**
+   * The name to put into the name field: the one the player used last time, else the platform's
+   * display name (ctx.services.platform.displayName), else ''. Already cleaned for the table.
+   */
+  readonly suggestedName: string;
   /** True when `score` would enter the table now. A score of 0 never qualifies. */
   qualifies(score: number): boolean;
   /** Adds an entry and saves. Returns its 1-based rank, or -1 when it did not make the table. */
@@ -51,15 +56,24 @@ export function cleanLeaderboardName(name: string): string {
   return Array.from(out).slice(0, LEADERBOARD_NAME_MAX).join('');
 }
 
+/** What the default leaderboard keeps in its save module ('leaderboard'). */
+interface LeaderboardModuleData {
+  lastName?: string;
+}
+
 /** The default implementation, over `save.data.leaderboard`. */
 export class SaveLeaderboard implements ILeaderboard {
   readonly capacity = LEADERBOARD_SIZE;
   private _pending: LeaderboardCandidate | null = null;
   private readonly off: Disposer;
 
+  /**
+   * @param platformName Asked whenever a name is suggested and the player has not typed one yet.
+   */
   constructor(
     private readonly save: ISaveSystem,
     private readonly events: EventBus,
+    private readonly platformName: () => string | null = () => null,
   ) {
     this.off = events.on('runEnded', ({ outcome, score, day, level }) => {
       this._pending = this.qualifies(score) ? { outcome, score, day, level } : null;
@@ -72,6 +86,18 @@ export class SaveLeaderboard implements ILeaderboard {
 
   get pending(): LeaderboardCandidate | null {
     return this._pending;
+  }
+
+  get suggestedName(): string {
+    const last = (this.save.data.modules.leaderboard as LeaderboardModuleData | undefined)?.lastName;
+    if (typeof last === 'string' && last.length > 0) return cleanLeaderboardName(last);
+    let name: string | null = null;
+    try {
+      name = this.platformName();
+    } catch {
+      name = null;
+    }
+    return typeof name === 'string' ? cleanLeaderboardName(name) : '';
   }
 
   qualifies(score: number): boolean {
@@ -102,6 +128,7 @@ export class SaveLeaderboard implements ILeaderboard {
     }
     list.splice(index, 0, stored);
     if (list.length > this.capacity) list.length = this.capacity;
+    if (stored.name !== '---') this.save.getModule<LeaderboardModuleData>('leaderboard', {}).lastName = stored.name;
     this.save.commit();
     this.events.emit('leaderboardChanged', { rank: index + 1, entry: stored });
     return index + 1;

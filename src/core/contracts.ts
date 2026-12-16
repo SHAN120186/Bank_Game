@@ -508,7 +508,7 @@ export interface IScoreManager {
   addCurrency(amount: number, reason: string): number;
   /** Changes karma by a raw delta (clamped to 1..3). Returns the new value. */
   addKarma(delta: number, reason: string): number;
-  /** A good deed (rescue, mercy, tidy work): karma up by weight x balance.karmaGoodDeed. */
+  /** A good deed (rescue, mercy, tidy work): karma up by weight x balance.karmaGoodDeed x the hero's karmaGainMultiplier stat. */
   goodDeed(id: string, weight?: number): number;
   /** A bad deed (smashed property, a hurt colleague): karma down by weight x balance.karmaBadDeed. */
   badDeed(id: string, weight?: number): number;

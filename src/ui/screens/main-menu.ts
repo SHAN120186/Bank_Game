@@ -67,7 +67,17 @@ const mainMenu: UIScreenDefinition = {
     };
     refresh();
     const offDevice = ctx.events.on('inputDeviceChanged', refresh);
-    return { element, onShow: refresh, onLanguageChanged: refresh, dispose: offDevice };
+    // A save taken over from the platform's cloud copy may bring a run to continue.
+    const offSave = ctx.events.on('saveAdopted', refresh);
+    return {
+      element,
+      onShow: refresh,
+      onLanguageChanged: refresh,
+      dispose: () => {
+        offDevice();
+        offSave();
+      },
+    };
   },
 };
 

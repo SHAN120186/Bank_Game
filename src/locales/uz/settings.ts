@@ -17,6 +17,7 @@ export default {
   lookSensitivity: { label: 'Kamera sezgirligi' },
   invertY: { label: 'Vertikalni teskari qilish' },
   pointerLock: { label: 'Kursorni ushlash', desc: 'Kamera tugma bosilmasdan sichqonchaga ergashadi. Esc kursorni boʻshatadi.' },
+  haptics: { label: 'Tebranish', desc: 'Qurilma qoʻllasa, zarba va tugma bosilganda qisqa tebranish.' },
   reduceFlashing: { label: 'Chaqnashlarni kamaytirish', desc: 'Keskin chaqnashlar va vizor miltillashini olib tashlaydi.' },
   on: 'Yoq',
   off: 'Oʻch',

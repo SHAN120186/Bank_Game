@@ -120,7 +120,9 @@ export class ScoreManager implements IScoreManager {
 
   goodDeed(id: string, weight = 1): number {
     this.stats.goodDeeds++;
-    return this.addKarma(this.ctx.config.balance.karmaGoodDeed * weight, id);
+    // The hero's karmaGainMultiplier stat (the "Employee of the month" upgrades) scales what a good deed is worth.
+    const gain = this.ctx.player.stats.get('karmaGainMultiplier');
+    return this.addKarma(this.ctx.config.balance.karmaGoodDeed * weight * gain, id);
   }
 
   badDeed(id: string, weight = 1): number {

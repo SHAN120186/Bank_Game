@@ -208,4 +208,14 @@ export interface GamePlugin {
    * and before the first state is entered. May return a disposer.
    */
   install(ctx: GameContext): void | Disposer;
+  /**
+   * Called once after every plugin is installed and before the first screen is shown - the place
+   * for work that has to finish first (asking the host for a cloud save, reading its launch data).
+   * May return a promise: the entry point waits for all of them (`await game.prepare()`), but
+   * never longer than the prepare timeout (2.5 s by default), and a failure is logged and
+   * skipped - the game always starts. When the game is booted without `prepare()` (headless
+   * tests), the hook still runs before the first screen; a promise it returns is then not waited
+   * for. Nothing here may assume a network.
+   */
+  prepare?(ctx: GameContext): void | Promise<void>;
 }

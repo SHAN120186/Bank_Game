@@ -29,7 +29,8 @@ import type { ILeaderboard } from './Leaderboard';
 import type { Loc } from './Loc';
 import type { Registry } from './Registry';
 import type { Rng } from './Rng';
-import type { ISaveSystem } from './SaveSystem';
+import { WebPlatform, type IPlatform } from './platform';
+import type { ISaveSystem, SaveAdoptResult } from './SaveSystem';
 import type { Settings } from './Settings';
 import type { SettingDescriptor } from './SettingsSchema';
 import type { SystemManager } from './Systems';
@@ -54,6 +55,7 @@ export interface ServiceMap {
   score: IScoreManager;
   flow: IFlowDirector;
   leaderboard: ILeaderboard;
+  platform: IPlatform;
 }
 
 /**
@@ -71,6 +73,7 @@ export class Services {
     waves: new NullWaveManager(),
     score: new NullScoreManager(),
     flow: new NullFlowDirector(),
+    platform: new WebPlatform(null),
   };
 
   get audio(): IAudio {
@@ -102,6 +105,9 @@ export class Services {
   }
   get leaderboard(): ILeaderboard {
     return this.impl.leaderboard as ILeaderboard;
+  }
+  get platform(): IPlatform {
+    return this.impl.platform as IPlatform;
   }
 
   /** Installs (or replaces) an implementation. The previous one is disposed if it has dispose(). */
@@ -199,6 +205,14 @@ export interface DebugHooks {
   readonly snapshotProviders: Map<string, () => unknown>;
   /** Named commands callable as __FT__.run(name, ...args). */
   readonly commands: Map<string, (...args: unknown[]) => unknown>;
+  /**
+   * True while a test asked for floors as their definition describes them and nothing more
+   * (`__FT__.useArcadeFlow()` sets it). A module that puts things on a floor at run time - colleagues
+   * from `level.hostages`, loot on the 'loot' spawn points, props of the routine - checks this flag
+   * in its `onFloorLoaded` and adds nothing while it is set, so the shared combat tests see the same
+   * hall whatever modules are in the build. Interactables placed in a floor's own data are not affected.
+   */
+  bareFloors: boolean;
 }
 
 export interface StartRunOptions {
@@ -242,6 +256,27 @@ export interface IGame {
   persistProfile(): void;
   /** Applies the saved profile to the hero (after loading or resetting a save). */
   applyProfile(): void;
+  /**
+   * Takes a save from elsewhere (a platform's cloud copy; the text ISaveSystem.serialize() and
+   * SaveMirror.push() produce) and makes the game follow it: settings are re-applied (with
+   * `settingsChanged` for every value that differs), the profile is applied, `saveAdopted` is
+   * published. Only a copy newer than the local one is taken unless `force` is set. Allowed
+   * before boot and in the main menu; while a run is on it changes nothing and returns 'busy'.
+   */
+  adoptSave(text: string, options?: { force?: boolean }): SaveAdoptResult;
+  /**
+   * False while the host has hidden or deactivated the app. The game pauses a running simulation
+   * and mutes audio when it becomes inactive; it stays paused when it becomes active again. The
+   * browser's own `visibilitychange` is handled by the game; a platform module adds its host's
+   * signals with setAppActive(). Publishes `appActiveChanged`.
+   */
+  readonly appActive: boolean;
+  setAppActive(active: boolean): void;
+  /**
+   * The host's back button (or gesture): the same as the Esc key - pauses a running game, resumes
+   * from the pause screen, and in any other screen goes to that screen's onCancel.
+   */
+  back(): void;
 }
 
 /**

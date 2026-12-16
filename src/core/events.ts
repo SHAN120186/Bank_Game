@@ -8,6 +8,7 @@ import type { DamageResult } from './Damage';
 import type { GameState } from './GameStateManager';
 import type { InputDeviceKind } from './Input';
 import type { LocParams } from './Loc';
+import type { SafeAreaInsets } from './platform';
 import type { LeaderboardEntry, QualityPreset, SettingsData } from './SaveSystem';
 import type { Lang, Vec3 } from './types';
 
@@ -62,6 +63,12 @@ declare module './EventBus' {
     inputDeviceChanged: { device: InputDeviceKind; previous: InputDeviceKind };
     qualityChanged: { preset: QualityPreset; quality: QualitySettings };
     viewportResized: { width: number; height: number; pixelRatio: number };
+    /** The app was hidden or deactivated by the browser or the host (active false), or came back. */
+    appActiveChanged: { active: boolean };
+    /** Published by a platform module when its insets change; the UI root turns them into CSS variables. */
+    safeAreaChanged: SafeAreaInsets;
+    /** A save from elsewhere replaced the local one (IGame.adoptSave); settings and profile are already applied. */
+    saveAdopted: { revision: number };
 
     // ---- player ----------------------------------------------------------------------------------
     playerSpawned: { x: number; z: number; facing: number };

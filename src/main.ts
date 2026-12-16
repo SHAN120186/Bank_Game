@@ -32,20 +32,21 @@ function readQualityOverride(): QualityPreset | 'auto' | undefined {
   }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
   const uiRoot = document.getElementById('ui-root');
   if (!canvas || !uiRoot) throw new Error('index.html is missing #game-canvas or #ui-root');
   const game = new Game({ canvas, uiRoot, quality: readQualityOverride() });
+  // Plugins are installed and get their chance to finish platform work (a cloud save, launch data)
+  // before the first screen; without such plugins this resolves at once.
+  await game.prepare();
   game.boot();
   debug.attach(game);
   game.start();
 }
 
-try {
-  main();
-} catch (error) {
+main().catch((error: unknown) => {
   debug.fail(error);
   console.error('[Free Teller] boot failed', error);
   showFatal(error instanceof Error ? error.message : String(error));
-}
+});

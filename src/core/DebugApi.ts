@@ -8,7 +8,7 @@ import { isLang } from './Loc';
 import type { QualityPreset } from './SaveSystem';
 import type { Lang, Vec3 } from './types';
 
-export const DEBUG_API_VERSION = '1.2.0';
+export const DEBUG_API_VERSION = '1.3.0';
 
 /** JSON-serialisable picture of the game, returned by `__FT__.snapshot()`. */
 export interface FTSnapshot {
@@ -184,8 +184,13 @@ export interface FTDebugApi {
    * director is running: "Play" goes straight into ActionMode with the visor, no routine intro,
    * and the exit opens the summary. Tests of combat and waves call this first so that they do not
    * depend on the game's real flow. `options` are applied as with setFlowOptions().
+   *
+   * It also asks for bare floors (`bare`, default true): `ctx.debug.bareFloors` is set and the
+   * floor is built anew (at once behind the menu, otherwise at the next run start), so modules that
+   * dress floors at run time (colleagues, loot, routine props) leave the hall as its definition
+   * describes it. Pass `bare: false` to test with them.
    */
-  useArcadeFlow(options?: { autoStartWaves?: boolean; grantVisorAtStart?: boolean; startState?: 'ActionMode' | 'BankRoutine' }): void;
+  useArcadeFlow(options?: { autoStartWaves?: boolean; grantVisorAtStart?: boolean; startState?: 'ActionMode' | 'BankRoutine'; bare?: boolean }): void;
   /**
    * Pins the wave list: it replaces the list of the loaded floor now (ctx.services.waves.load) and
    * of every floor loaded afterwards (restart, next floor) until setWaves(null), which returns to
@@ -499,6 +504,11 @@ export function installDebugApi(target: object): { api: FTDebugApi; attach(game:
       // Replaces the service and the system with the id 'flow'; the previous director is disposed.
       ctx.services.provide('flow', director);
       ctx.systems.add(director);
+      const bare = options.bare ?? true;
+      if (ctx.debug.bareFloors !== bare) {
+        ctx.debug.bareFloors = bare;
+        need().invalidateFloor();
+      }
     },
     setWaves: (waves) => {
       slot.pinnedWaves = waves ? waves.slice() : null;

@@ -55,6 +55,10 @@ const CHROMIUM_ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader',
  * options.viewport   default { width: 1280, height: 720 }
  * options.context    extra Playwright context options (hasTouch, isMobile, deviceScaleFactor, ...)
  * options.query      URL query string, e.g. 'quality=low'
+ * options.hash       URL fragment without '#', e.g. launch parameters a host shell passes that way
+ * options.init       a function (or script text) run in the page before any game code, with
+ *                    options.initArg as its argument: the place to fake a host bridge
+ *                    (window.SomeHostProxy = ...) or a browser API before the game looks for it
  * options.shots      directory for t.shot(name); default: the FT_E2E_SHOTS environment variable
  */
 async function openGame(options = {}) {
@@ -116,11 +120,12 @@ async function openGame(options = {}) {
      * Presses Play in the main menu and takes the clock: real time no longer drives the
      * simulation, the script does (ticks / __FT__.step). With `arcade` (default true) the
      * foundation's arcade flow is pinned first, so the run starts straight in ActionMode whatever
-     * flow director the game ships; `waves: false` (default) holds the floor's waves back.
-     * Pass { arcade: false } to play the game's own flow.
+     * flow director the game ships; `waves: false` (default) holds the floor's waves back and
+     * `bare: true` (default) keeps run-time dressing (colleagues, loot, routine props) off the floor.
+     * Pass { arcade: false } to play the game's own flow, { bare: false } to test with the dressing.
      */
-    async play({ arcade = true, waves = false } = {}) {
-      if (arcade) await page.evaluate((autoStartWaves) => window.__FT__.useArcadeFlow({ autoStartWaves }), waves);
+    async play({ arcade = true, waves = false, bare = true } = {}) {
+      if (arcade) await page.evaluate((o) => window.__FT__.useArcadeFlow(o), { autoStartWaves: waves, bare });
       await page.click(PLAY);
       await page.evaluate(() => window.__FT__.pause());
     },
@@ -149,7 +154,8 @@ async function openGame(options = {}) {
     },
   };
 
-  await page.goto(pathToFileURL(DIST).href + (options.query ? `?${options.query}` : ''));
+  if (options.init) await page.addInitScript(options.init, options.initArg);
+  await page.goto(pathToFileURL(DIST).href + (options.query ? `?${options.query}` : '') + (options.hash ? `#${options.hash}` : ''));
   await page.waitForFunction(() => window.__FT__ && (window.__FT__.ready || window.__FT__.error), null, { timeout: 90000 });
   const bootError = await page.evaluate(() => window.__FT__.error);
   check('game booted', bootError === null, bootError);

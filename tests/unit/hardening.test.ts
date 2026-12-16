@@ -915,3 +915,30 @@ describe('two-level interface', () => {
     expect(comboCounter.priority).toBe(-100);
   });
 });
+
+describe('a knocked-out body lies on free floor (PT-20)', () => {
+  /** Free floor behind a body, metres, up to its length. */
+  const BODY = 1.8;
+  function roomBehind(f: ReturnType<typeof createFight>, x: number, z: number, facing: number): number {
+    const hit = { distance: 0, x: 0, z: 0, normalX: 0, normalZ: 0, collider: null };
+    const world = f.ctx.level?.collision;
+    if (!world) return 0;
+    return world.raycast(x, z, -Math.sin(facing), -Math.cos(facing), BODY, CollisionLayer.Move, hit as never, 0.2) ? hit.distance : BODY;
+  }
+
+  it('with his back to a wall he turns before falling; in the open he falls straight back', () => {
+    const f = createFight({ types: [enemyType('bag')] });
+    // West wall of the lobby is at x = -20: 0.9 m behind an enemy who faces east at x = -19.1.
+    const EAST = Math.PI / 2;
+    const cornered = f.spawn('bag', -19.1, 0, { facing: EAST });
+    const open = f.spawn('bag', 0, 3, { facing: EAST });
+    expect(roomBehind(f, -19.1, 0, EAST)).toBeLessThan(BODY - 0.3);
+    cornered.knockOut('test');
+    open.knockOut('test');
+    f.ticks(2);
+    expect(cornered.facing).not.toBeCloseTo(EAST, 3);
+    expect(roomBehind(f, cornered.position.x, cornered.position.z, cornered.facing)).toBeGreaterThanOrEqual(BODY - 1e-6);
+    expect(open.facing).toBeCloseTo(EAST, 6);
+    f.dispose();
+  });
+});

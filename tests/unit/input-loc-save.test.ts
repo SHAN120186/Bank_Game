@@ -335,7 +335,10 @@ describe('SaveSystem', () => {
     expect(save.data.settings.lang).toBe('en');
     expect(save.data.leaderboard).toHaveLength(1);
     save.reset();
-    expect(save.data).toEqual(defaultSaveData());
+    // Everything is back to the defaults except the commit counter: a wiped save stays newer than
+    // any copy a mirror took before the wipe.
+    expect(save.data.revision).toBe(2);
+    expect(save.data).toEqual({ ...defaultSaveData(), revision: 2 });
   });
 
   it('fills fields missing from an older save with defaults', () => {
