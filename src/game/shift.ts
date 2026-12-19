@@ -1,0 +1,342 @@
+import { decayAt, DOOR, QUEUE_SPOTS, seats, WINDOW_SPOT } from './build';
+import { dayPlan, NORM, type DayPlan } from './calendar';
+import { generateDay, generateExam } from './clients';
+import { Ledger, PRESETS } from './ledger';
+import { notesTotal } from './money';
+import { rateClient, reward, type ServeResult } from './rating';
+import { OpSession, type Hint } from './session';
+import type { GameState } from './state';
+import type { Client } from './types';
+
+export type EntryState = 'walking' | 'waiting' | 'window' | 'leaving' | 'gone';
+
+export interface Entry {
+  client: Client;
+  state: EntryState;
+  x: number;
+  y: number;
+  tx: number;
+  ty: number;
+  seated: boolean;
+  seat: { x: number; y: number } | null;
+  patienceLeft: number;
+  wentRed: boolean;
+  angry: boolean;
+}
+
+export type ShiftPhase = 'reception' | 'lunch' | 'exam' | 'over';
+
+export interface Outcome {
+  day: number;
+  text: string;
+  fund: number;
+  score: number;
+}
+
+const WALK = 1.6; // cells per real second
+
+/** One working day: clock, queue, the client at the window, the visor charge. */
+export class Shift {
+  readonly plan: DayPlan;
+  readonly st: GameState;
+  readonly ledger: Ledger;
+  readonly entries: Entry[] = [];
+  private pending: Client[];
+  private exam: Client[] = [];
+  session: OpSession | null = null;
+  clock: number; // minutes since 00:00
+  phase: ShiftPhase = 'reception';
+  lunchDone = false;
+  results: ServeResult[] = [];
+  outcomes: Outcome[] = [];
+  modifiers: number[] = [];
+  charge = 100;
+  cleanStreak = 0;
+  clearHeadToday = 0;
+  paused = false;
+  speed = 1;
+  windowSeconds = 0;
+  examResults: boolean[] = [];
+  log: string[] = [];
+
+  constructor(st: GameState, preset: keyof typeof PRESETS) {
+    this.st = st;
+    this.plan = dayPlan(st.day);
+    this.ledger = new Ledger(PRESETS[preset].notes);
+    this.pending = generateDay(st.day, st.seed);
+    // follow-up clients for today come early in the day
+    for (const f of st.followUps.filter((f) => f.day === st.day)) this.pending.push({ ...f.client, arriveAt: 20 });
+    this.pending.sort((a, b) => a.arriveAt - b.arriveAt);
+    this.pending.forEach((c, i) => (c.ticket = `К-${String(i + 1).padStart(3, '0')}`));
+    if (this.plan.exam) this.exam = generateExam(st.seed);
+    this.clock = this.plan.open;
+  }
+
+  get visorOn(): boolean {
+    return this.plan.visor && this.st.visorFound;
+  }
+
+  get waiting(): Entry[] {
+    return this.entries.filter((e) => e.state === 'waiting' || (e.state === 'walking' && e.tx !== DOOR[0]));
+  }
+
+  get doorsClosed(): boolean {
+    return this.clock >= this.plan.close;
+  }
+
+  get remainingClients(): number {
+    return this.pending.length + this.waiting.length + (this.session ? 1 : 0);
+  }
+
+  /** Real seconds; the clock runs 1 game minute per second during reception. */
+  tick(dt: number): void {
+    if (this.paused || this.phase === 'over' || this.phase === 'lunch') {
+      this.moveAll(dt);
+      return;
+    }
+    const step = dt * this.speed;
+    if (this.phase === 'reception') {
+      const lunchAt = 13 * 60;
+      if (this.plan.lunch && !this.lunchDone && this.clock >= lunchAt && !this.session) {
+        this.phase = 'lunch';
+        return;
+      }
+      if (!this.doorsClosed) this.clock = Math.min(this.plan.close, this.clock + step);
+      // arrivals
+      while (this.pending.length && (this.pending[0]?.arriveAt ?? 1e9) + this.plan.open <= this.clock) {
+        const c = this.pending.shift();
+        if (c) this.arrive(c);
+      }
+      // patience (frozen after closing and while the memo is open)
+      if (!this.doorsClosed) {
+        for (const e of this.entries) {
+          if (e.state !== 'waiting') continue;
+          const k = decayAt(this.st.layout, Math.floor(e.x), Math.floor(e.y), e.seated, this.plan.terminal || this.st.terminalFixed) * (this.st.calm ? 0.5 : 1);
+          e.patienceLeft -= step * k;
+          if (e.patienceLeft < e.client.patience * 0.2) e.wentRed = true;
+          if (e.patienceLeft <= 0 && !e.client.exam) this.leave(e);
+        }
+      }
+      if (this.session) this.windowSeconds += dt;
+      // end of reception
+      if (this.doorsClosed && !this.pending.length && !this.waiting.length && !this.session) {
+        if (this.exam.length) this.phase = 'exam';
+        else this.phase = 'over';
+      }
+      // nothing to do: fast-forward to the next arrival
+      this.speed = !this.session && !this.waiting.length && this.pending.length ? 6 : 1;
+    } else if (this.phase === 'exam') {
+      if (this.session) this.windowSeconds += dt;
+      if (!this.session && !this.exam.length && !this.waiting.length) this.phase = 'over';
+    }
+    this.moveAll(dt);
+  }
+
+  finishLunch(): void {
+    if (this.phase !== 'lunch') return;
+    this.lunchDone = true;
+    this.clock = 14 * 60;
+    this.charge = Math.min(100, this.charge + 30);
+    this.phase = 'reception';
+  }
+
+  private arrive(c: Client): void {
+    const e: Entry = { client: c, state: 'walking', x: DOOR[0], y: DOOR[1], tx: DOOR[0], ty: DOOR[1], seated: false, seat: null, patienceLeft: c.patience, wentRed: false, angry: false };
+    this.entries.push(e);
+    this.placeInHall(e);
+    this.log.push(`${fmtClock(this.clock)} вошёл ${c.ticket}`);
+  }
+
+  /** Seat if a free visible seat exists, else a queue spot. */
+  private placeInHall(e: Entry): void {
+    const taken = new Set(this.entries.filter((o) => o !== e && o.seat && o.state !== 'gone' && o.state !== 'leaving').map((o) => `${o.seat?.x},${o.seat?.y}`));
+    const free = seats(this.st.layout).filter((s) => s.visible && !taken.has(`${s.x},${s.y}`));
+    if (free.length && !e.client.exam) {
+      free.sort((a, b) => Math.hypot(a.x - 6, a.y) - Math.hypot(b.x - 6, b.y));
+      const s = free[0];
+      if (s) {
+        e.seat = { x: s.x, y: s.y };
+        e.seated = true;
+        e.tx = s.x + 0.5;
+        e.ty = s.y + 0.5;
+        return;
+      }
+    }
+    this.restack();
+  }
+
+  /** Standing clients fill queue spots in arrival order. */
+  private restack(): void {
+    let i = 0;
+    for (const e of this.entries) {
+      if (e.seated || (e.state !== 'waiting' && e.state !== 'walking') || e.tx === DOOR[0] + 0.01) continue;
+      const spot = QUEUE_SPOTS[Math.min(i, QUEUE_SPOTS.length - 1)] ?? [6, 6];
+      e.tx = spot[0] + 0.5;
+      e.ty = spot[1] + 0.5;
+      i++;
+    }
+  }
+
+  private moveAll(dt: number): void {
+    for (const e of this.entries) {
+      const dx = e.tx - e.x;
+      const dy = e.ty - e.y;
+      const d = Math.hypot(dx, dy);
+      const sp = WALK * (e.client.person.face.age === 2 ? 0.7 : 1) * dt * Math.max(1, this.speed / 2);
+      if (d <= sp) {
+        e.x = e.tx;
+        e.y = e.ty;
+        if (e.state === 'walking') e.state = 'waiting';
+        if (e.state === 'leaving') e.state = 'gone';
+      } else {
+        e.x += (dx / d) * sp;
+        e.y += (dy / d) * sp;
+      }
+    }
+  }
+
+  private leave(e: Entry): void {
+    e.state = 'leaving';
+    e.angry = true;
+    e.seat = null;
+    e.tx = DOOR[0] + 0.01;
+    e.ty = DOOR[1] + 0.6;
+    this.results.push({ clientId: e.client.id, op: e.client.op, stars: 1, income: 0, xp: 0, reasons: ['ушёл, не дождавшись'], clean: false, left: true });
+    this.log.push(`${fmtClock(this.clock)} ушёл ${e.client.ticket}`);
+    this.restack();
+  }
+
+  /** "Следующий": call the first waiting client (or the next exam situation). */
+  callNext(): boolean {
+    if (this.session) return false;
+    if (this.phase === 'exam') {
+      const c = this.exam.shift();
+      if (!c) return false;
+      const e: Entry = { client: c, state: 'window', x: WINDOW_SPOT[0] + 0.5, y: WINDOW_SPOT[1] + 0.5, tx: WINDOW_SPOT[0] + 0.5, ty: WINDOW_SPOT[1] + 0.5, seated: false, seat: null, patienceLeft: c.patience, wentRed: false, angry: false };
+      this.entries.push(e);
+      this.startSession(e);
+      return true;
+    }
+    const q = this.entries.filter((e) => e.state === 'waiting' || (e.state === 'walking' && e.tx !== DOOR[0] + 0.01));
+    q.sort((a, b) => a.client.arriveAt - b.client.arriveAt);
+    const e = q[0];
+    if (!e) return false;
+    e.state = 'window';
+    e.seat = null;
+    e.seated = false;
+    e.tx = WINDOW_SPOT[0] + 0.5;
+    e.ty = WINDOW_SPOT[1] + 0.5;
+    this.startSession(e);
+    this.restack();
+    return true;
+  }
+
+  private startSession(e: Entry): void {
+    this.windowSeconds = 0;
+    this.session = new OpSession(e.client, this.ledger, this.st.day, () => this.clock);
+  }
+
+  get current(): Entry | null {
+    return this.entries.find((e) => e.state === 'window') ?? null;
+  }
+
+  useHint(): Hint | null {
+    if (!this.visorOn || !this.session) return null;
+    const h = this.session.hint();
+    if (!h || this.charge < h.cost) return null;
+    this.charge -= h.cost;
+    this.session.visorUsed = true;
+    return h;
+  }
+
+  /** Close the finished session: rating, rewards, hidden consequences. */
+  completeSession(): ServeResult | null {
+    const s = this.session;
+    const e = this.current;
+    if (!s || !s.done || !e) return null;
+    const c = s.client;
+    const { stars, reasons } = rateClient({
+      op: c.op,
+      seconds: this.windowSeconds,
+      clientNoticedError: s.noticed,
+      wentRed: e.wentRed,
+      answeredInLang: s.answeredInLang,
+      normActive: !this.st.calm,
+      strict: c.strict,
+    });
+    const big = c.data.kind === 'withdraw' && c.data.amount >= 10000000;
+    let { income, xp } = reward(c.op, stars, big);
+    if (s.refused) income = Math.round(income / 2 / 1000) * 1000;
+    if (s.prefMet) xp += 10;
+    if (!s.visorUsed) xp = Math.round(xp * 1.1);
+    const clean = !s.noticed && !s.visorUsed;
+    if (clean) {
+      this.cleanStreak++;
+      if (this.cleanStreak % 3 === 0 && this.clearHeadToday < 15 && this.visorOn) {
+        this.charge = Math.min(100, this.charge + 5);
+        this.clearHeadToday += 5;
+      }
+    } else this.cleanStreak = 0;
+    const r: ServeResult = { clientId: c.id, op: c.op, stars, income, xp, reasons, clean, ...(s.refused ? { refused: true } : {}) };
+    if (c.exam) {
+      this.examResults.push(!s.noticed && !s.hidden.length && (c.data.kind !== 'withdraw' || c.data.trap === 'none' || s.refused));
+    } else this.results.push(r);
+    this.registerHidden(s);
+    e.state = 'leaving';
+    e.tx = DOOR[0] + 0.01;
+    e.ty = DOOR[1] + 0.6;
+    this.session = null;
+    return r;
+  }
+
+  private registerHidden(s: OpSession): void {
+    const c = s.client;
+    const d = c.data;
+    for (const h of s.hidden) {
+      if (h === 'wrongPerson' && d.kind === 'withdraw') {
+        const loss = Math.min(d.amount, 2000000);
+        this.outcomes.push({ day: this.st.day + 1, text: `Пришёл настоящий владелец счёта ${d.record.name}: вчера деньги выдали по чужому документу. Банк вернул ему ${fmtMoney(d.amount)}, удержание из фонда — ${fmtMoney(loss)}.`, fund: -loss, score: -0.3 });
+      }
+      if (h === 'expiredServed') {
+        this.outcomes.push({ day: this.st.day + 1, text: 'Контроль заметил выдачу по просроченному документу. Замечание в журнал.', fund: 0, score: -0.2 });
+      }
+      if (h === 'wrongAccount' && d.kind === 'utility') {
+        this.st.followUps.push({
+          day: this.st.day + 2,
+          client: {
+            ...c,
+            id: `${c.id}-back`,
+            op: 'complaint',
+            data: { kind: 'complaint', refDay: this.st.day, refAccount: d.account, typedAccount: this.typedAccount(c.ticket) ?? d.account, amount: d.amount },
+            arriveAt: 20,
+          },
+        });
+      }
+    }
+  }
+
+  /** Bookkeeping summary for the evening reconciliation. */
+  drawerSummary(): { start: number; expected: number; actual: number; diff: number } {
+    return { start: this.ledger.start, expected: this.ledger.expected(), actual: notesTotal(this.ledger.drawer), diff: this.ledger.diff() };
+  }
+
+  private typedAccount(ticket: string): string | null {
+    const l = this.ledger.lines.filter((x) => x.ticket === ticket).pop();
+    const m = l?.label.match(/л\/с (\d+)/);
+    return m?.[1] ?? null;
+  }
+
+  normFor(): number {
+    return this.session ? NORM[this.session.client.op] : 0;
+  }
+}
+
+export function fmtClock(min: number): string {
+  const h = Math.floor(min / 60);
+  const m = Math.floor(min % 60);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function fmtMoney(n: number): string {
+  return `${n.toLocaleString('ru-RU').replace(/\u00a0/g, '\u202f')} сум`;
+}

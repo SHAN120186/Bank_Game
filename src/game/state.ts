@@ -1,0 +1,118 @@
+import { startLayout } from './build';
+import type { Outcome } from './shift';
+import type { FollowUp, PlacedItem } from './types';
+
+export const SAVE_KEY = 'bank-teller-save-v1';
+export const SAVE_VERSION = 1;
+
+export interface GameState {
+  version: number;
+  seed: number;
+  day: number;
+  stars: number;
+  fund: number; // branch fund for building, sum
+  money: number; // hero's personal money
+  xp: number;
+  level: number;
+  rank: 'intern' | 'cashier';
+  layout: PlacedItem[];
+  terminalFixed: boolean;
+  passwordChanged: boolean | null;
+  visorFound: boolean;
+  followUps: FollowUp[];
+  outcomes: Outcome[];
+  rulesSeen: string[];
+  examScore: number | null;
+  history: DayRecord[];
+  muted: boolean;
+  calm: boolean;
+}
+
+export interface DayRecord {
+  day: number;
+  served: number;
+  left: number;
+  score: number;
+  stars: number;
+  earned: number;
+  diff: number;
+  found: boolean;
+}
+
+export function newGame(seed: number): GameState {
+  return {
+    version: SAVE_VERSION,
+    seed,
+    day: 1,
+    stars: 2.5,
+    fund: 0,
+    money: 0,
+    xp: 0,
+    level: 1,
+    rank: 'intern',
+    layout: startLayout(),
+    terminalFixed: false,
+    passwordChanged: null,
+    visorFound: false,
+    followUps: [],
+    outcomes: [],
+    rulesSeen: [],
+    examScore: null,
+    history: [],
+    muted: false,
+    calm: false,
+  };
+}
+
+interface StorageLike {
+  getItem(k: string): string | null;
+  setItem(k: string, v: string): void;
+  removeItem(k: string): void;
+}
+
+function storage(): StorageLike | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function checksum(s: string): number {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0;
+  return h;
+}
+
+export function save(st: GameState, store: StorageLike | null = storage()): boolean {
+  if (!store) return false;
+  try {
+    const body = JSON.stringify(st);
+    store.setItem(SAVE_KEY, JSON.stringify({ v: SAVE_VERSION, c: checksum(body), body }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function load(store: StorageLike | null = storage()): GameState | null {
+  if (!store) return null;
+  try {
+    const raw = store.getItem(SAVE_KEY);
+    if (!raw) return null;
+    const wrap = JSON.parse(raw) as { v: number; c: number; body: string };
+    if (wrap.v !== SAVE_VERSION || checksum(wrap.body) !== wrap.c) return null;
+    const st = JSON.parse(wrap.body) as GameState;
+    return { ...newGame(st.seed), ...st };
+  } catch {
+    return null;
+  }
+}
+
+export function wipe(store: StorageLike | null = storage()): void {
+  try {
+    store?.removeItem(SAVE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
