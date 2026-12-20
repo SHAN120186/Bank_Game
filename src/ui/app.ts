@@ -6,6 +6,7 @@ import { fmt, fmtSum, splitAmount } from '../game/money';
 import { halfStars, xpForLevel } from '../game/rating';
 import type { OpSession } from '../game/session';
 import { fmtClock, Shift, type Outcome } from '../game/shift';
+import { emptyLog, LOG_KEY, loadLog, saveLog, SCREEN_LABEL, STEP_LABEL, type PlayLog } from '../game/playlog';
 import { load, newGame, save, wipe, type GameState } from '../game/state';
 import type { JournalLine } from '../game/types';
 import { faceSvg, glassesIcon, starRow } from './art';
@@ -13,11 +14,14 @@ import * as sfx from './audio';
 import { button, clear, h } from './dom';
 import { Hall } from './hall';
 import { renderStep, ruleFor, type PanelApi } from './panel';
+import { openNote, openReport } from './report';
 
 type Screen = 'title' | 'morning' | 'shift' | 'reconcile' | 'results' | 'evening' | 'build' | 'final';
 
 export class App {
   private top: HTMLElement;
+  private topInfo: HTMLElement;
+  private noteBtn: HTMLButtonElement;
   private hallWrap: HTMLElement;
   private panel: HTMLElement;
   private toasts: HTMLElement;
@@ -41,9 +45,19 @@ export class App {
   private tornBundleDone = false;
   timeScale = 1;
   private root: HTMLElement;
+  // playtest log (local only)
+  private log: PlayLog = loadLog(safeStorage()) ?? emptyLog(deviceLabel());
+  private pend: { id: string; steps: Record<string, number>; sec: number; hints: number } | null = null;
+  private reconStart = 0;
+  private layoutAtBuild: string[] = [];
+  private logSavedAt = 0;
 
   constructor(root: HTMLElement) {
     this.top = h('header.topbar');
+    // the info part is redrawn every frame; the note button lives outside it so taps are never lost
+    this.topInfo = h('div.top-info');
+    this.noteBtn = button('✎', () => this.addNote(), 'note-btn', { title: 'Заметка для разработчиков: что непонятно', 'aria-label': 'Заметка для разработчиков', 'data-test': 'note' });
+    this.top.append(this.topInfo, this.noteBtn);
     this.hallWrap = h('div.hall-wrap', {}, this.hall.canvas);
     this.panel = h('main.panel');
     this.toasts = h('div.toasts', { 'aria-live': 'polite' });
@@ -78,8 +92,10 @@ export class App {
 
   // ---------------- frame ----------------
   private frame(dt: number): void {
+    if (document.querySelector('.modal')) return; // tester's note/report is open: the game waits
     this.t += dt;
     const sh = this.shift;
+    this.trackPlay(dt, sh);
     const serving = this.screen === 'shift' && !!sh?.session;
     if (this.root.classList.contains('serving') !== serving) this.root.classList.toggle('serving', serving);
     if (sh && this.screen === 'shift') {
@@ -114,19 +130,21 @@ export class App {
   private renderTop(): void {
     const st = this.st;
     if (!st) {
-      this.top.replaceChildren(h('span.brand', {}, 'Касса'), h('span.muted', {}, 'прототип · первая неделя'));
+      this.topInfo.replaceChildren(h('span.brand', {}, 'Касса'), h('span.muted', {}, 'прототип · первая неделя'));
+      this.noteBtn.hidden = true;
       return;
     }
     const sh = this.shift;
     const clock = sh && this.screen === 'shift' ? fmtClock(sh.clock) : this.screen === 'morning' ? '08:30' : '18:30';
     const parts: (HTMLElement | null)[] = [
-      h('span.day', {}, `День ${st.day} · ${dayLabel(st.day)}`),
+      h('span.day', {}, `День ${st.day}`, h('span.date', {}, ` · ${dayLabel(st.day)}`)),
       h('span.clock', {}, clock),
       h('span.st', {}, starRow(halfStars(st.stars))),
       h('span.fund', { title: 'Фонд отделения (с заработанным за смену)' }, fmtShort(st.fund + (sh && (this.screen === 'shift' || this.screen === 'reconcile') ? sh.results.reduce((a, r) => a + r.income, 0) : 0))),
     ];
     if (sh && sh.visorOn && this.screen === 'shift') parts.push(h('span.charge', { title: 'Заряд визора' }, glassesIcon(18), h('span.bar', {}, h('i', { style: `width:${sh.charge}%` }))));
-    this.top.replaceChildren(...parts.filter(Boolean) as HTMLElement[]);
+    this.topInfo.replaceChildren(...parts.filter(Boolean) as HTMLElement[]);
+    this.noteBtn.hidden = false;
   }
 
   private toast(text: string, kind: 'ok' | 'warn' | 'bad' | 'info' = 'info'): void {
@@ -146,6 +164,66 @@ export class App {
     this.panel.scrollTop = 0;
   }
 
+  // ---------------- playtest log ----------------
+  private trackPlay(dt: number, sh: Shift | null): void {
+    if (this.screen === 'title') return;
+    this.log.playSec += dt;
+    this.log.lastScreen = this.screen;
+    this.log.lastDay = this.st?.day ?? 0;
+    const s = sh && this.screen === 'shift' && !this.showingResult ? sh.session : null;
+    if (s && s.step.t !== 'done') {
+      if (!this.pend || this.pend.id !== s.client.id) this.pend = { id: s.client.id, steps: {}, sec: 0, hints: 0 };
+      this.pend.sec += dt;
+      this.pend.steps[s.step.t] = (this.pend.steps[s.step.t] ?? 0) + dt;
+    }
+    if (this.log.playSec - this.logSavedAt > 10) this.persistLog();
+  }
+
+  private persistLog(): void {
+    this.logSavedAt = this.log.playSec;
+    saveLog(safeStorage(), this.log);
+  }
+
+  private logPurchases(): void {
+    const day = this.log.days[this.log.days.length - 1];
+    if (!day || !this.st) return;
+    const before = [...this.layoutAtBuild];
+    for (const p of this.st.layout) {
+      const i = before.indexOf(p.id);
+      if (i >= 0) before.splice(i, 1);
+      else day.bought.push(item(p.id).name);
+    }
+    this.persistLog();
+  }
+
+  private whereNow(): string {
+    const parts = [SCREEN_LABEL[this.screen] ?? this.screen];
+    const s = this.screen === 'shift' ? this.shift?.session : null;
+    if (s) parts.push(`${s.client.ticket} ${OP_LABEL[s.client.op].toLowerCase()}`, STEP_LABEL[s.step.t] ?? s.step.t);
+    return parts.join(', ');
+  }
+
+  private addNote(): void {
+    const where = this.whereNow();
+    const day = this.st?.day ?? 0;
+    openNote(where, (text) => {
+      this.log.notes.push({ day, where, text });
+      this.persistLog();
+      this.toast('Заметка сохранена в отчёт', 'ok');
+    });
+  }
+
+  private showReport(): void {
+    this.persistLog();
+    openReport(this.log, () => {
+      wipe();
+      safeStorage()?.removeItem(LOG_KEY);
+      this.log = emptyLog(deviceLabel());
+      this.shift = null;
+      this.showTitle();
+    });
+  }
+
   // ---------------- title ----------------
   showTitle(): void {
     this.screen = 'title';
@@ -160,6 +238,7 @@ export class App {
         h('h1', {}, 'Касса'),
         h('p.lead', {}, 'Ты — новый кассир маленького отделения в ташкентском массиве «Ялпизобод». Считай, проверяй, помогай людям — и вечером перестраивай зал на заработанное.'),
         h('div.actions.col', {}, saved ? button(`Продолжить · день ${saved.day}`, () => this.startDay(saved), 'primary', { 'data-test': 'continue' }) : null, button('Новая игра', () => this.newGame(calm.checked, mute.checked), saved ? '' : 'primary', { 'data-test': 'new' })),
+        this.log.clients.length || this.log.notes.length ? button('Отчёт о прохождении', () => this.showReport(), 'ghosty', { 'data-test': 'report' }) : null,
         h('label.opt', { for: 'calm' }, calm, ' Спокойный режим — очередь терпеливее, без норматива'),
         h('label.opt', { for: 'mute' }, mute, ' Без звука'),
         h('p.fine', {}, 'Прототип первой недели. Все пороги и курсы — игровые, в жизни правила длиннее. Название банка и графика — после согласования с банком.'),
@@ -169,6 +248,8 @@ export class App {
 
   private newGame(calm: boolean, muted: boolean): void {
     wipe();
+    this.log.runs++;
+    this.persistLog();
     const seed = Math.floor(Math.random() * 1e9);
     const st = newGame(seed);
     st.calm = calm;
@@ -391,6 +472,24 @@ export class App {
     const r = sh.completeSession();
     if (!r) return;
     this.showingResult = id;
+    const p = this.pend && this.pend.id === id ? this.pend : { steps: {}, sec: 0, hints: 0 };
+    this.log.clients.push({
+      day: this.st?.day ?? 0,
+      ticket: s.client.ticket,
+      op: s.client.op,
+      sec: Math.round(p.sec * 10) / 10,
+      steps: Object.fromEntries(Object.entries(p.steps).map(([k, v]) => [k, Math.round(v * 10) / 10])),
+      stars: r.stars,
+      reasons: r.reasons,
+      hints: p.hints,
+      slips: s.feedback.filter((f) => f.kind === 'bad' || f.kind === 'warn').length,
+      hidden: [...s.hidden],
+      noticed: s.noticed,
+      ...(r.refused ? { refused: true } : {}),
+      ...(s.client.exam ? { exam: true } : {}),
+    });
+    this.pend = null;
+    this.persistLog();
     if (this.st) save(this.st);
     const card = h(
       'div.card.result',
@@ -425,6 +524,7 @@ export class App {
     }
     this.hintText = hint.text;
     this.ghost = hint.ghost ?? null;
+    if (this.pend) this.pend.hints++;
     this.lastKey = '';
   }
 
@@ -434,6 +534,7 @@ export class App {
     if (!sh) return;
     this.screen = 'reconcile';
     this.reconcile = null;
+    this.reconStart = this.log.playSec;
     const sum = sh.drawerSummary();
     const head = h('div.card', {}, h('div.kicker', {}, '18:00 · Сверка'), h('h2', {}, 'Касса против журнала'), h('p.muted', {}, 'Одно касание — машинка пересчитает весь ящик.'));
     const out = h('div');
@@ -538,8 +639,15 @@ export class App {
     const sh = this.shift;
     if (!st || !sh) return;
     const rec = this.reconcile ?? { diff: sh.ledger.diff(), found: false };
+    for (const r of sh.results.filter((x) => x.left)) {
+      const e = sh.entries.find((x) => x.client.id === r.clientId);
+      this.log.clients.push({ day: st.day, ticket: e?.client.ticket ?? '?', op: r.op, sec: 0, steps: {}, stars: 1, reasons: [], hints: 0, slips: 0, hidden: [], noticed: false, left: true });
+    }
+    const dayNo = st.day;
     this.summary = closeDay(st, sh, rec, this.todaysOutcomes);
     save(st);
+    this.log.days.push({ day: dayNo, served: this.summary.served, left: this.summary.left, meanStars: Math.round(this.summary.meanStars * 10) / 10, diff: rec.diff, found: rec.found, reconSec: Math.round(this.log.playSec - this.reconStart), bought: [] });
+    this.persistLog();
     this.screen = 'results';
     const s = this.summary;
     const rows: [string, string][] = [
@@ -564,7 +672,7 @@ export class App {
         h('p.muted', {}, `Уровень ${st.level} · опыт ${st.xp}/${xpForLevel(st.level)}`),
         ...s.events.map((e) => h('p.event', {}, e)),
       ),
-      h('div.actions', {}, button('Дальше', () => this.goEvening(), 'primary', { 'data-test': 'results-ok' })),
+      h('div.actions', {}, button('Дальше', () => this.goEvening(), 'primary', { 'data-test': 'results-ok' }), button('Отчёт', () => this.showReport(), 'ghosty', { 'data-test': 'report' })),
     );
     this.keyHandler = (e) => (e.key === 'Enter' ? (this.goEvening(), true) : false);
   }
@@ -592,6 +700,7 @@ export class App {
   private goBuild(): void {
     this.screen = 'build';
     this.buildSel = null;
+    this.layoutAtBuild = (this.st?.layout ?? []).map((p) => p.id);
     this.renderBuild();
   }
 
@@ -617,7 +726,10 @@ export class App {
     this.setPanel(
       h('div.card', {}, h('div.kicker', {}, 'Стройка'), h('p', {}, 'Фонд отделения: ', h('b', {}, fmtSum(st.fund))), hint),
       list,
-      h('div.actions', {}, button(st.day >= LAST_DAY ? 'Итоги недели' : 'Завершить день', () => this.endEvening(), 'primary', { 'data-test': 'build-done' })),
+      h('div.actions', {}, button(st.day >= LAST_DAY ? 'Итоги недели' : 'Завершить день', () => {
+        this.logPurchases();
+        this.endEvening();
+      }, 'primary', { 'data-test': 'build-done' })),
     );
   }
 
@@ -707,10 +819,10 @@ export class App {
         h('p', {}, `Экзамен: ${st.examScore ?? 0} из 5 · уровень ${st.level} · фонд ${fmtSum(st.fund)}`),
         h('table', {}, ...hist),
         h('p.muted', {}, 'Дальше по сценарию: пенсионные дни, переводы из-за рубежа, окно «О», первая «чужая строка» в журнале. Это — в следующих прототипах.'),
-        h('div.actions.col', {}, button('Начать заново', () => {
+        h('div.actions.col', {}, button('Отчёт о прохождении — прислать разработчикам', () => this.showReport(), 'primary', { 'data-test': 'report' }), button('Начать заново', () => {
           wipe();
           this.showTitle();
-        }, 'primary', { 'data-test': 'restart' })),
+        }, '', { 'data-test': 'restart' })),
       ),
     );
   }
@@ -795,3 +907,17 @@ function fmtShort(n: number): string {
   return String(n);
 }
 
+
+function safeStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** Coarse device description for the report: screen size and input, nothing identifying. */
+function deviceLabel(): string {
+  const touch = window.matchMedia?.('(pointer: coarse)').matches ? 'сенсор' : 'мышь';
+  return `${window.screen.width}×${window.screen.height}, окно ${window.innerWidth}×${window.innerHeight}, ${touch}`;
+}

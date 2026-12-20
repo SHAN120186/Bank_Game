@@ -222,3 +222,36 @@ describe('full week autoplay', () => {
     expect(st.fund).toBeGreaterThan(1500000);
   });
 });
+
+describe('playtest log', () => {
+  it('summarizes timings, mistakes, notes and days without personal data', async () => {
+    const { emptyLog, summarize, loadLog, saveLog } = await import('../../src/game/playlog');
+    const log = emptyLog('390×844, сенсор');
+    log.runs = 2;
+    log.playSec = 754;
+    log.lastScreen = 'reconcile';
+    log.lastDay = 2;
+    log.clients.push(
+      { day: 1, ticket: 'К-001', op: 'deposit', sec: 30, steps: { greet: 3, countIn: 12, enter: 15 }, stars: 5, reasons: [], hints: 0, slips: 0, hidden: [], noticed: false },
+      { day: 2, ticket: 'К-004', op: 'withdraw', sec: 70, steps: { greet: 4, check: 40, enter: 10, payout: 16 }, stars: 2, reasons: [], hints: 1, slips: 2, hidden: ['wrongPerson'], noticed: true },
+      { day: 2, ticket: 'К-005', op: 'exchange', sec: 0, steps: {}, stars: 1, reasons: [], hints: 0, slips: 0, hidden: [], noticed: false, left: true },
+    );
+    log.days.push({ day: 1, served: 1, left: 0, meanStars: 5, diff: -50000, found: false, reconSec: 95, bought: ['Стул'] });
+    log.notes.push({ day: 2, where: 'смена, К-004 выдача, проверка документа', text: 'не понял, где срок' });
+    const t = summarize(log);
+    expect(t).toContain('обслужено 2, ушли не дождавшись 1');
+    expect(t).toContain('начинал игру заново: 1 раз');
+    expect(t).toContain('проверка документа 40 с'); // slowest step listed first
+    expect(t.indexOf('проверка документа 40')).toBeLessThan(t.indexOf('пересчёт денег 12'));
+    expect(t).toContain('выдал деньги по чужому паспорту');
+    expect(t).toContain('недостача 50');
+    expect(t).toContain('купил: Стул');
+    expect(t).toContain('не понял, где срок');
+    expect(t).toContain('12 мин 34 с');
+    const mem = new Map<string, string>();
+    const storage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) };
+    saveLog(storage, log);
+    expect(loadLog(storage)?.clients.length).toBe(3);
+    expect(loadLog({ getItem: () => '{broken' })).toBeNull();
+  });
+});
