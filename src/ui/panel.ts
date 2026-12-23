@@ -26,20 +26,20 @@ export function ruleFor(s: OpSession): { key: string; text: string } | null {
     case 'greet':
       return { key: 'greet', text: 'Ответь на языке, на котором клиент поздоровался: +1★.' };
     case 'countIn':
-      return { key: 'machine', text: 'П14. Верим тому, что насчитала машинка, а не тому, что сказал клиент.' };
+      return { key: 'machine', text: 'Верим тому, что насчитала машинка, а не тому, что сказал клиент.' };
     case 'enter':
-      if (kind === 'deposit') return { key: 'P14', text: 'П14. Введи то, что показала машинка, даже если клиент говорит другое.' };
-      if (kind === 'utility' && st.unit === 'digits') return { key: 'P8', text: 'П8. Набери лицевой счёт — появится адрес. Он должен быть как в квитанции.' };
+      if (kind === 'deposit') return { key: 'P14', text: 'Введи то, что показала машинка, даже если клиент говорит другое.' };
+      if (kind === 'utility' && st.unit === 'digits') return { key: 'P8', text: 'Набери лицевой счёт — появится адрес. Он должен быть как в квитанции.' };
       if (kind === 'utility') return { key: 'bill', text: 'Введи сумму, которая указана в квитанции.' };
       if (kind === 'exchange') return { key: 'usd', text: 'Введи, сколько долларов насчитала машинка: сумы посчитаются сами.' };
       return { key: 'enter', text: 'Введи сумму, которую назвал клиент, — не больше остатка.' };
     case 'check':
-      if (kind === 'withdraw') return { key: 'P1', text: 'П1. Сверь лицо, имя и срок. Волосы, платок, шапка, борода и очки меняются. Форма лица, брови и родинки — нет.' };
+      if (kind === 'withdraw') return { key: 'P1', text: 'Сверь лицо и имя. Срок не вышел? Волосы, платок, шапка, борода и очки меняются. Форма лица, брови и родинки\u00a0— нет.' };
       return { key: 'check', text: 'Сравни левую и правую часть каждой строки.' };
     case 'choose':
-      return { key: 'P5', text: 'П5. Клиент сдаёт доллары — банк их покупает. Нужен курс «Покупка», он меньше.' };
+      return { key: 'P5', text: 'Клиент сдаёт доллары — банк их покупает. Нужен курс «Покупка», он меньше.' };
     case 'payout':
-      return { key: 'payout', text: 'Коснись купюры — она ляжет на поднос. Коснись на подносе — вернётся. Много — «по 10». Набери сумму справа вверху.' };
+      return { key: 'payout', text: 'Коснись купюры — она ляжет на поднос. Коснись на подносе — вернётся. Много — «по 10». Нужная сумма — справа вверху.' };
     case 'talk':
       return { key: 'talk', text: 'Хороший ответ вежлив и говорит, что делать дальше.' };
     default:
@@ -221,8 +221,8 @@ function formatVal(v: string, unit: 'sum' | 'usd' | 'digits'): string {
   return fmt(Number(v));
 }
 
-/** Long words get a place for the hyphen: a narrow phone must not cut them between two random letters. */
-const soft = (s: string): string => s.replace(/(Электро|Ремеслен|Абрико|Грана|Родни)(?=[а-я]{4})/g, '$1\u00ad');
+/** Long words get a place for the hyphen: a narrow phone must not cut them between two random letters. «кв. 41» stays in one piece. */
+const soft = (s: string): string => s.replace(/(Электро|Ремеслен|Абрико|Грана|Родни)(?=[а-я]{4})/g, '$1\u00ad').replace('кв. ', 'кв.\u00a0');
 
 function check(st: Extract<Step, { t: 'check' }>, s: OpSession, api: PanelApi): HTMLElement {
   let sel: number | null = null;

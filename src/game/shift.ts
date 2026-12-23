@@ -391,7 +391,7 @@ export class Shift {
         this.outcomes.push({ day: this.st.day + 1, text: `Деньги со счёта (${d.record.name}) отдали чужому человеку. Банк вернул владельцу ${fmtSum(d.amount)}.`, fund: -Math.min(d.amount, 2000000), score: -0.3 });
       }
       if (h === 'expiredServed') {
-        this.outcomes.push({ day: this.st.day + 1, text: 'Проверка заметила: деньги выдали по просроченному документу. Тебе сделали замечание.', fund: 0, score: -0.2 });
+        this.outcomes.push({ day: this.st.day + 1, text: 'Проверка заметила: деньги выдали по просроченному документу. Просят внимательнее смотреть на срок.', fund: 0, score: -0.2 });
       }
       if (h === 'wrongAccount' && d.kind === 'utility') {
         this.st.followUps.push({

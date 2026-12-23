@@ -81,7 +81,7 @@ export function dayPlan(day: number): DayPlan {
     case 4:
       return { ...base, clients: 8, tornBundle: true, task: { kind: 'langs', text: 'ответь трём клиентам на их языке' }, note: 'Новых операций нет. Утром — пачка купюр из хранилища.' };
     default:
-      return { ...base, clients: 8, exam: true, task: { kind: 'cash', text: 'закрой день без недостачи' }, note: 'Пятница, день зарплаты. Вечером — экзамен.' };
+      return { ...base, clients: 8, exam: true, task: { kind: 'cash', text: 'закрой день без недостачи' }, note: 'Пятница, конец недели. Вечером — экзамен.' };
   }
 }
 

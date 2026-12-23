@@ -409,7 +409,7 @@ export class App {
         'div.card.title-card',
         {},
         h('h1', {}, 'Касса'),
-        h('p.lead', {}, 'Ты — новый кассир маленького отделения в ташкентском массиве «Ялпизобод». Считай, проверяй, помогай людям — и вечером перестраивай зал на заработанное.'),
+        h('p.lead', {}, 'Ты — кассир-стажёр в маленьком отделении ташкентского массива «Ялпизобод». Считай, проверяй, помогай людям — и вечером перестраивай зал на заработанное.'),
         h(
           'div.actions.col',
           {},
@@ -420,10 +420,10 @@ export class App {
               }, 'primary', { 'data-test': 'continue' })
             : null,
           // with a saved game the first press only asks: a stray tap must not wipe someone's week
-          saved ? confirmButton('Новая игра', `Точно? День ${saved.day} сотрётся. Нажми ещё раз`, () => this.newGame(settle), '', { 'data-test': 'new' }) : button('Новая игра', () => this.newGame(settle), 'primary', { 'data-test': 'new' }),
+          saved ? confirmButton('Новая игра', 'Точно? Эта неделя сотрётся. Нажми ещё раз', () => this.newGame(settle), '', { 'data-test': 'new' }) : button('Новая игра', () => this.newGame(settle), 'primary', { 'data-test': 'new' }),
         ),
         this.log.clients.length || this.log.notes.length ? button('Отчёт о прохождении', () => this.showReport(), 'ghosty', { 'data-test': 'report' }) : null,
-        h('label.opt', { for: 'calm' }, calm, ' Спокойный режим — ждут дольше, без оценки за скорость'),
+        h('label.opt', { for: 'calm' }, calm, ' Спокойный режим — люди ждут дольше, без оценки за скорость'),
         h('label.opt', { for: 'mute' }, mute, ' Без звука'),
         h('p.fine', {}, 'Прототип первой недели. Банк, правила и курсы — игровые, в жизни всё строже.'),
         h('p.fine', { 'data-test': 'build-id' }, `Сборка ${__BUILD__}`),
@@ -520,7 +520,7 @@ export class App {
   }
 
   private tornBundleCard(): HTMLElement {
-    const card = h('div.card.story', {}, h('div.kicker', {}, 'Хранилище'), h('p', {}, `Из хранилища принесли пачку: 100 купюр по ${fmt(1000)}. Бумажная лента на ней надорвана.`), h('p.rule', {}, 'П15. Лента на пачке цела — верим. Надорвана — считаем машинкой.'));
+    const card = h('div.card.story', {}, h('div.kicker', {}, 'Хранилище'), h('p', {}, `Из хранилища принесли пачку: 100\u00a0купюр по ${fmt(1000)}. Бумажная лента на ней надорвана.`), h('p.rule', {}, 'Лента на пачке цела — верим. Надорвана — считаем машинкой.'));
     const res = h('div');
     const lock = (): void => card.querySelectorAll<HTMLButtonElement>('.choices button').forEach((b) => (b.disabled = true));
     card.append(
@@ -813,7 +813,7 @@ export class App {
         if (this.screen === 'reconcile' && this.shift === sh) this.showRecount(sh, out);
       });
     }, 'primary big', { 'data-test': 'recount' });
-    const start = h('div.stack-col', {}, h('div.card', {}, h('div.kicker', {}, `${fmtClock(sh.plan.close)} · Двери закрыты`), h('h2', {}, 'Сверяем кассу с журналом'), h('p.muted', {}, 'В ящике должно быть столько, сколько записано за день.')), h('div.actions', {}, btn));
+    const start = h('div.stack-col', {}, h('div.card', {}, h('div.kicker', {}, `${fmtClock(sh.plan.close)} · Вечерняя сверка`), h('h2', {}, 'Сверяем кассу с журналом'), h('p.muted', {}, `Должно быть: ${fmt(sh.ledger.start)} с утра плюс всё записанное за день.`)), h('div.actions', {}, btn));
     this.setPanel(start, out);
     this.enterPresses('[data-test="recount"]');
   }
@@ -948,7 +948,7 @@ export class App {
       return h(
         'div.actions.dock.ask',
         {},
-        h('p', {}, h('b', {}, it.name), ' — куплено сегодня. Вернуть?'),
+        h('p', {}, h('b', {}, it.name), ': купили сегодня. Вернуть?'),
         button('Оставить', drop, 'ghosty', { 'data-test': 'keep' }),
         button(`Вернуть ${fmtShort(it.price)}`, () => {
           st.layout.splice(st.layout.indexOf(back), 1);
@@ -1055,7 +1055,7 @@ export class App {
         h('table', {}, ...hist),
         ...(news.length ? [h('div.kicker', {}, 'Что выяснится на следующей неделе'), ...news.map((t) => h('p.why', {}, t))] : []),
         h('p.muted', {}, 'Что будет дальше: дни пенсий, переводы из-за рубежа, второе окно и первая чужая запись в журнале.'),
-        h('div.actions.col', {}, button('Отчёт о прохождении — прислать разработчикам', () => this.showReport(), 'primary', { 'data-test': 'report' }), confirmButton('Начать заново', 'Точно? Эта неделя сотрётся. Нажми ещё раз', () => {
+        h('div.actions.col', {}, button('Отчёт о прохождении', () => this.showReport(), 'primary', { 'data-test': 'report' }), confirmButton('Начать заново', 'Точно? Эта неделя сотрётся. Нажми ещё раз', () => {
           wipe();
           this.showTitle();
         }, '', { 'data-test': 'restart' })),

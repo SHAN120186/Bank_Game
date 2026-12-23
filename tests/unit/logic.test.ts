@@ -370,10 +370,10 @@ describe('playtest log', () => {
     log.days.push({ day: 1, served: 1, left: 0, meanStars: 5, diff: -50000, found: false, reconSec: 95, bought: ['Стул'] });
     log.notes.push({ day: 2, where: 'смена, К-004 выдача, проверка документа', text: 'не понял, где срок' });
     const t = summarize(log);
-    expect(t).toContain('обслужено 2, ушли не дождавшись 1');
-    expect(t).toContain('игра начата заново: 1 раз');
-    expect(t).toContain('проверка документа 40 с'); // slowest step listed first
-    expect(t.indexOf('проверка документа 40')).toBeLessThan(t.indexOf('пересчёт денег 12'));
+    expect(t).toContain('обслужено: 2, не дождались и ушли: 1');
+    expect(t).toContain('игра начата заново (раз): 1');
+    expect(t).toContain('проверка данных 40 с'); // slowest step listed first
+    expect(t.indexOf('проверка данных 40')).toBeLessThan(t.indexOf('пересчёт денег 12'));
     expect(t).toContain('д2 деньги выданы по чужому документу');
     expect(t).toContain('недостача 50');
     expect(t).toContain('покупки: Стул');

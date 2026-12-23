@@ -28,7 +28,7 @@ export function fmt(n: number): string {
 }
 
 export function fmtSum(n: number): string {
-  return `${fmt(n)} сум`;
+  return `${fmt(n)}\u00a0сум`; // never on two lines
 }
 
 /** Short label for a note: "200 000", "5 000". */

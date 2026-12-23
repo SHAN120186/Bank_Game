@@ -49,10 +49,17 @@ export const FIX: Record<Cause, { label: string; done: string }> = {
 export class Evening {
   readonly diff: number;
   readonly lines: JournalLine[];
+  private readonly booked: number;
 
   constructor(ledger: Ledger) {
     this.diff = ledger.diff();
     this.lines = ledger.lines;
+    this.booked = ledger.expected();
+  }
+
+  /** What the drawer must hold by the journal: a corrected record changes it. */
+  get expected(): number {
+    return this.lines.reduce((s, l) => (l.fixed && causeOf(l) === 'typed' ? s + l.actual - l.amount : s), this.booked);
   }
 
   get rest(): number {

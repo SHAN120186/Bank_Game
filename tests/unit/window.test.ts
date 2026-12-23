@@ -231,9 +231,9 @@ describe('the report', () => {
     log.days.push({ day: 1, served: 1, left: 0, meanStars: 4, diff: -5000, found: true, reconSec: 40, reconHints: 1 }, { day: 2, served: 1, left: 0, meanStars: 4, diff: 5000, found: false, reconSec: 40, bought: [] });
     const t = summarize(log);
     expect(t).not.toMatch(/начинал|купил|не нашёл|нашёл сам|выдал |записал |ошибся/);
-    expect(t).toContain('магазин ещё не закрыт');
+    expect(t).toContain('вечер ещё не закончен');
     expect(t).toContain('без покупок');
-    expect(t).toContain('подсказок визора 1');
+    expect(t).toContain('подсказок визора: 1');
     expect(t).toContain('Экзамен: пройдено ситуаций 1, с ошибкой 1');
     expect(t).toContain('записано больше, чем насчитала машинка');
   });

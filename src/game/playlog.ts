@@ -103,7 +103,7 @@ export const STEP_LABEL: Record<string, string> = {
   greet: 'приветствие',
   countIn: 'пересчёт денег',
   enter: 'ввод суммы/счёта',
-  check: 'проверка документа',
+  check: 'проверка данных',
   choose: 'выбор курса',
   payout: 'выдача купюр',
   talk: 'разговор',
@@ -126,7 +126,7 @@ export const SCREEN_LABEL: Record<string, string> = {
   reconcile: 'сверка',
   results: 'итоги дня',
   evening: 'вечер',
-  build: 'стройка',
+  build: 'обустройство зала',
   final: 'финал недели',
 };
 
@@ -149,9 +149,9 @@ export function summarize(log: PlayLog): string {
   out.push('Отчёт о прохождении «Касса» (прототип первой недели)');
   out.push(`Сборка: ${log.build || 'неизвестна'}`);
   out.push(`Устройство: ${log.device || 'неизвестно'}`);
-  out.push(`Активной игры: ${mmss(log.playSec)} · где остановка: день ${log.lastDay || '—'}, ${SCREEN_LABEL[log.lastScreen] ?? log.lastScreen} · игра начата заново: ${Math.max(0, log.runs - 1)} раз`);
+  out.push(`Активной игры: ${mmss(log.playSec)} · где остановка: день ${log.lastDay || '—'}, ${SCREEN_LABEL[log.lastScreen] ?? log.lastScreen} · игра начата заново (раз): ${Math.max(0, log.runs - 1)}`);
   const mean = served.length ? served.reduce((a, c) => a + c.stars, 0) / served.length : 0;
-  out.push(`Клиенты: обслужено ${served.length}, ушли не дождавшись ${left.length}${served.length ? ` · средняя оценка ${one(mean)}★` : ''}`);
+  out.push(`Клиенты: обслужено: ${served.length}, не дождались и ушли: ${left.length}${served.length ? ` · средняя оценка ${one(mean)}★` : ''}`);
 
   // where time goes: mean real seconds per step type, slowest first
   const tot: Record<string, { sum: number; n: number }> = {};
@@ -188,8 +188,8 @@ export function summarize(log: PlayLog): string {
     out.push('По дням:');
     for (const d of log.days) {
       const cash = d.diff === 0 ? 'касса сошлась' : `${d.diff > 0 ? 'излишек' : 'недостача'} ${fmt(Math.abs(d.diff))} сум, ${d.found ? 'причина найдена' : 'причина не найдена'}`;
-      const bought = !d.bought ? 'магазин ещё не закрыт' : d.bought.length ? `покупки: ${d.bought.join(', ')}` : 'без покупок';
-      out.push(`  День ${d.day}: обслужено ${d.served}, ушли ${d.left}, ${one(d.meanStars)}★, ${cash}, сверка ${mmss(d.reconSec)}${d.reconHints ? `, подсказок визора ${d.reconHints}` : ''}, ${bought}`);
+      const bought = !d.bought ? 'вечер ещё не закончен' : d.bought.length ? `покупки: ${d.bought.join(', ')}` : 'без покупок';
+      out.push(`  День ${d.day}: обслужено: ${d.served}, ушли: ${d.left}, ${one(d.meanStars)}★, ${cash}, сверка ${mmss(d.reconSec)}${d.reconHints ? `, подсказок визора: ${d.reconHints}` : ''}, ${bought}`);
     }
   }
 
@@ -208,7 +208,7 @@ export function summarize(log: PlayLog): string {
         continue;
       }
       const steps = Object.entries(c.steps).map(([k, v]) => `${STEP_LABEL[k] ?? k} ${Math.round(v)}`).join(', ');
-      const marks = [c.exam ? 'экзамен' : '', c.noticed ? 'клиент заметил ошибку' : '', c.offended ? 'клиент обижен' : '', c.hidden.map((h) => HIDDEN_LABEL[h] ?? h).join(', '), c.hints ? `подсказок ${c.hints}` : '', c.refused ? 'отказ' : ''].filter(Boolean).join(', ');
+      const marks = [c.exam ? 'экзамен' : '', c.noticed ? 'клиент заметил ошибку' : '', c.offended ? 'клиент обижен' : '', c.hidden.map((h) => HIDDEN_LABEL[h] ?? h).join(', '), c.hints ? `подсказок: ${c.hints}` : '', c.refused ? 'отказ' : ''].filter(Boolean).join(', ');
       out.push(`  д${c.day} ${c.ticket} ${OP_LABEL[c.op]} ${Math.round(c.sec)} с ${c.exam ? '' : `${c.stars}★ `}[${steps}]${marks ? ` — ${marks}` : ''}`);
     }
   }

@@ -27,14 +27,14 @@ export interface CatalogItem {
 export const CATALOG: CatalogItem[] = [
   { id: 'lamp', name: 'Ремонт лампы', price: 200000, kind: 'lamp', cozy: 1, radius: 3, w: 0, h: 0, seats: 0, fromDay: 1, once: true, note: 'убирает мрачный угол' },
   { id: 'plant', name: 'Растение в кадке', price: 150000, kind: 'decor', cozy: 1, radius: 2, w: 1, h: 1, seats: 0, fromDay: 1, note: 'уют рядом' },
-  { id: 'lemon', name: 'Лимонное дерево', price: 400000, kind: 'decor', cozy: 2, radius: 2, w: 1, h: 1, seats: 0, fromDay: 1, note: 'уют рядом' },
+  { id: 'lemon', name: 'Лимонное дерево', price: 400000, kind: 'decor', cozy: 2, radius: 2, w: 1, h: 1, seats: 0, fromDay: 1, note: 'двойной уют рядом' },
   { id: 'chair', name: 'Стул', price: 250000, kind: 'chair', cozy: 0, radius: 0, w: 1, h: 1, seats: 1, fromDay: 1, note: 'сидя ждут вдвое дольше' },
   { id: 'bench', name: 'Скамья на троих', price: 600000, kind: 'bench', cozy: 0, radius: 0, w: 3, h: 1, seats: 3, fromDay: 1, note: 'три места' },
-  { id: 'cooler', name: 'Кулер с водой', price: 900000, kind: 'cooler', cozy: 2, radius: 3, w: 1, h: 1, seats: 0, fromDay: 1, note: 'уют в радиусе 3' },
-  { id: 'panel', name: 'Панно с узором', price: 600000, kind: 'decor', cozy: 2, radius: 2, w: 1, h: 1, seats: 0, fromDay: 1, note: 'уют рядом' },
-  { id: 'carpet', name: 'Ковёр', price: 600000, kind: 'decor', cozy: 2, radius: 2, w: 2, h: 1, seats: 0, fromDay: 1, note: 'уют рядом' },
+  { id: 'cooler', name: 'Кулер с водой', price: 900000, kind: 'cooler', cozy: 2, radius: 3, w: 1, h: 1, seats: 0, fromDay: 1, note: 'двойной уют, до 3 клеток' },
+  { id: 'panel', name: 'Панно с узором', price: 600000, kind: 'decor', cozy: 2, radius: 2, w: 1, h: 1, seats: 0, fromDay: 1, note: 'двойной уют рядом' },
+  { id: 'carpet', name: 'Ковёр', price: 600000, kind: 'decor', cozy: 2, radius: 2, w: 2, h: 1, seats: 0, fromDay: 1, note: 'двойной уют рядом' },
   { id: 'desk', name: 'Стол с бланками', price: 300000, kind: 'desk', cozy: 0, radius: 0, w: 1, h: 1, seats: 0, fromDay: 99, note: 'коммунальные быстрее' }, // not sold until it really makes utility payments faster
-  { id: 'paint', name: 'Покраска стен', price: 1200000, kind: 'paint', cozy: 1, radius: 99, w: 0, h: 0, seats: 0, fromDay: 1, once: true, note: '+1 уют всему залу' },
+  { id: 'paint', name: 'Покраска стен', price: 1200000, kind: 'paint', cozy: 1, radius: 99, w: 0, h: 0, seats: 0, fromDay: 1, once: true, note: 'уют во всём зале' },
 ];
 
 export function item(id: string): CatalogItem {

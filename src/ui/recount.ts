@@ -23,7 +23,6 @@ export interface RecountHost {
 /** The evening search: the difference, what it looks like, and the journal with a replay right under the tapped line. */
 export function recountView(sh: Shift, host: RecountHost): HTMLElement {
   const ev = new Evening(sh.ledger);
-  const sums = { expected: sh.ledger.expected(), actual: sh.ledger.actual() };
   const table = h('div.recount');
   const top = h('div.stack-col');
   const list = h('div.journal');
@@ -35,8 +34,8 @@ export function recountView(sh: Shift, host: RecountHost): HTMLElement {
   const drawSums = (): void => {
     const rest = ev.rest;
     table.replaceChildren(
-      h('div', {}, h('small', {}, 'Должно быть'), h('b', {}, fmt(sums.expected))),
-      h('div', {}, h('small', {}, 'Есть в ящике'), h('b', {}, fmt(sums.actual))),
+      h('div', {}, h('small', {}, 'Должно быть'), h('b', {}, fmt(ev.expected))),
+      h('div', {}, h('small', {}, 'Есть в ящике'), h('b', {}, fmt(sh.ledger.actual()))),
       h(`div.${rest === 0 ? 'ok' : 'bad'}` as 'div', {}, h('small', {}, rest === ev.diff ? 'Разница' : 'Осталось найти'), h('b', { 'data-test': 'rest' }, fmt(rest))),
     );
   };
@@ -51,7 +50,7 @@ export function recountView(sh: Shift, host: RecountHost): HTMLElement {
 
   const drawTop = (): void => {
     if (ev.rest === 0) {
-      top.replaceChildren(h('div.card.ok', {}, h('h2', {}, 'Всё найдено!'), h('p', {}, ev.owed ? `Клиенты принесут ${fmtSum(ev.owed)} завтра. Фонд ничего не платит.` : 'Все деньги на месте. Фонд ничего не платит.')));
+      top.replaceChildren(h('div.card.ok', {}, h('h2', {}, 'Всё найдено!'), h('p', {}, ev.owed ? `Завтра принесут ${fmtSum(ev.owed)}. Фонд ничего не платит.` : 'Все деньги на месте. Фонд ничего не платит.')));
       return;
     }
     const canHint = sh.visorOn && sh.charge >= VISOR_COST && !ev.lines.some((l) => marked.has(l.id) && !l.fixed && causeOf(l));
@@ -59,12 +58,12 @@ export function recountView(sh: Shift, host: RecountHost): HTMLElement {
       h(
         'div.card',
         {},
-        h('div.kicker', {}, 'На что похожа разница (П13)'),
+        h('div.kicker', {}, 'На что похожа разница'),
         h('div.fps', {}, ...ev.hints().map((f) => h('div.fp', {}, h('b', {}, FP_LABEL[f]), h('small', {}, FP_HINT[f])))),
         h('p.muted', {}, 'Коснись строки журнала: увидишь, сколько было денег и сколько записано.'),
       ),
       canHint
-        ? button(h('span', {}, glassesIcon(18), ` Подсветить три строки (−${VISOR_COST}%)`), () => {
+        ? button(h('span', {}, glassesIcon(18), ` Подсветить три строки (−${VISOR_COST}% заряда)`), () => {
             sh.charge -= VISOR_COST;
             marked.clear();
             for (const id of ev.visor()) marked.add(id);
@@ -138,7 +137,7 @@ export function recountView(sh: Shift, host: RecountHost): HTMLElement {
     }
     const price = host.price(Math.max(0, -rest));
     dock.replaceChildren(
-      confirmButton('Не получается найти', price ? `Закрыть день? Из фонда возьмут ${fmtSum(price)}` : 'Закрыть день с разницей?', () => host.onDone(ev.result()), 'ghosty', { 'data-test': 'not-found' }),
+      confirmButton('Не получается найти', price ? `Точно? Из фонда возьмут ${fmtSum(price)}. Нажми ещё раз` : 'Точно? Разница останется. Нажми ещё раз', () => host.onDone(ev.result()), 'ghosty', { 'data-test': 'not-found' }),
     );
   };
 

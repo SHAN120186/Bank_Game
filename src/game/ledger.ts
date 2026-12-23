@@ -5,7 +5,7 @@ import type { Fingerprint, JournalLine } from './types';
 export const PRESETS: Record<'normal' | 'small' | 'large', { label: string; hint: string; notes: Notes }> = {
   normal: {
     label: 'Обычный',
-    hint: 'подойдёт любому дню',
+    hint: 'на любой день',
     notes: { 1000: 40, 2000: 30, 5000: 40, 10000: 40, 20000: 30, 50000: 60, 100000: 60, 200000: 120 },
   },
   small: {

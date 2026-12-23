@@ -43,6 +43,12 @@ const SPEAKS: Record<Lang, string> = { uz: 'по-узбекски', ru: 'по-р
 /** what the client says for the service on the receipt: «оплатить воду» */
 const PAY_FOR: Record<string, string> = { Электроэнергия: 'свет', Газ: 'газ', Вода: 'воду' };
 
+/** The player doubts a row that is in order: what the client says about it. */
+const FALSE_ALARM: Partial<Record<CheckRowKind, string>> = {
+  photo: 'Клиент обижен: «Но это же я!» Причёска, платок и очки — не повод для отказа.',
+  expiry: 'Клиент обижен: «Но срок ещё не вышел!» Ложная тревога.',
+};
+
 /** "30393004" -> "30 393 004", in one piece: the way it is printed on the receipt */
 function fmtAccount(a: string): string {
   return `${a.slice(0, 2)}\u00a0${a.slice(2, 5)}\u00a0${a.slice(5)}`;
@@ -146,7 +152,7 @@ export class OpSession {
   greet(lang: Lang): void {
     if (this.step.t !== 'greet') return;
     this.answeredInLang = lang === this.client.person.lang;
-    if (this.answeredInLang) this.say('ok', 'Клиенту приятно: ответ на родном языке.');
+    if (this.answeredInLang) this.say('ok', 'Клиенту приятно: ответ на его языке.');
     else this.say('info', `Клиент говорит ${SPEAKS[this.client.person.lang]}.`);
     this.phase = 1;
     this.advance();
@@ -236,7 +242,7 @@ export class OpSession {
       this.step = {
         t: 'enter',
         title: 'Введи сумму в долларах',
-        source: `Машинка: ${d.usdTotal} $`,
+        source: `Машинка: ${d.usdTotal}\u00a0$`,
         sourceKind: 'machine',
         unit: 'usd',
         maxLen: 5,
@@ -244,7 +250,7 @@ export class OpSession {
         preview: (v) => {
           const sum = Number(v) * rate;
           const pay = roundPayout(sum);
-          return v ? `${v} $ = ${fmtSum(sum)}${pay === sum ? '' : `, выдать ${fmtSum(pay)}`}` : '';
+          return v ? `${v}\u00a0$ = ${fmtSum(sum)}${pay === sum ? '' : `, выдать ${fmtSum(pay)}`}` : '';
         },
       };
     } else if (this.phase === 4) {
@@ -364,10 +370,10 @@ export class OpSession {
     for (const [k, c] of Object.entries(s.notes)) {
       const dn = Number(k);
       if (dn === s.pocket) continue;
-      parts.push(`${c} × ${s.usd ? `${dn} $` : fmt(dn)}`);
+      parts.push(`${c} × ${s.usd ? `${dn}\u00a0$` : fmt(dn)}`);
     }
     const total = Object.entries(s.notes).reduce((a, [k, c]) => (Number(k) === s.pocket ? a : a + Number(k) * (c ?? 0)), 0);
-    return `${parts.join(' + ')} = ${s.usd ? `${total} $` : fmt(total)}`;
+    return `${parts.join(' + ')} = ${s.usd ? `${total}\u00a0$` : fmt(total)}`;
   }
 
   /** What the system refuses at once stays on the screen with its digits: the player corrects it. */
@@ -394,7 +400,7 @@ export class OpSession {
     if (d.kind === 'utility' && this.phase === 1) this.accountText = v;
     if (d.kind === 'exchange') {
       if (this.entered !== d.usdTotal) {
-        this.slip(`Клиент: «Там было ${d.usdTotal}\u00a0$, а не ${this.entered}!» Исправляем.`);
+        this.slip(`Клиент: «Там было ${d.usdTotal}\u00a0$, а не ${fmt(this.entered)}!» Исправляем.`);
         this.entered = d.usdTotal;
       }
     }
@@ -420,7 +426,7 @@ export class OpSession {
         this.say('warn', 'Мавлюда\u2011опа подсказывает: сравни лицевой счёт.');
         return;
       }
-      this.say('ok', 'Верно: в журнале другая цифра лицевого счёта.');
+      this.say('ok', 'Верно: в журнале другой лицевой счёт.');
       this.phase = 3;
       return this.advance();
     }
@@ -430,9 +436,9 @@ export class OpSession {
         this.say('warn', 'Эта строка в порядке. Проверь остальные.');
         return;
       }
-      this.offend(row.kind === 'photo' ? 'Клиент обижен: «Но это же я!» Причёска, платок и очки — не повод для отказа.' : 'Клиент обижен: «Но ведь всё совпадает!» Ложная тревога.');
+      this.offend(FALSE_ALARM[row.kind] ?? 'Клиент обижен: «Но ведь всё совпадает!» Ложная тревога.');
     } else if (row) {
-      this.say('ok', d.kind === 'utility' ? 'Не сходится — значит, в счёте ошибка. Набери его ещё раз.' : 'Верно: здесь не сходится.');
+      this.say('ok', d.kind === 'utility' ? 'Не сходится — значит, лицевой счёт набран с ошибкой. Набери его ещё раз.' : 'Верно: здесь не сходится.');
       this.phase = d.kind === 'utility' ? 1 : 10;
       return this.advance();
     } else if (trap && d.kind === 'withdraw') this.hidden.push(d.trap === 'expired' ? 'expiredServed' : 'wrongPerson');
@@ -499,7 +505,7 @@ export class OpSession {
       this.ledger.record({ time: this.now(), ticket: this.client.ticket, name: this.client.person.name, kind: 'withdraw', label: 'Выдача со счёта', amount: -this.entered, actual: -paid, replay: replay || `Выдали ${fmt(paid)}, записано ${fmt(this.entered)}.` });
     } else {
       const right = roundPayout(this.entered * USD_BUY);
-      this.ledger.record({ time: this.now(), ticket: this.client.ticket, name: this.client.person.name, kind: 'exchange', label: `Покупка ${this.entered} $`, amount: -right, actual: -paid, replay: replay || `${this.entered} $ по курсу ${fmt(USD_BUY)} — это ${fmt(right)}. Выдали ${fmt(paid)}.`, usd: this.entered, rateUsed: this.chosenRate, rateRight: USD_BUY });
+      this.ledger.record({ time: this.now(), ticket: this.client.ticket, name: this.client.person.name, kind: 'exchange', label: `Покупка ${this.entered}\u00a0$`, amount: -right, actual: -paid, replay: replay || `${this.entered}\u00a0$ по курсу ${fmt(USD_BUY)} — это ${fmt(right)}. Выдали ${fmt(paid)}.`, usd: this.entered, rateUsed: this.chosenRate, rateRight: USD_BUY });
     }
     this.phase++;
     this.advance();
@@ -515,7 +521,7 @@ export class OpSession {
         this.refused = true;
         this.finish();
       } else if (i === 1) {
-        this.say('bad', 'Правило нарушено. Мавлюда\u2011опа качает головой.');
+        this.say('bad', 'Мавлюда\u2011опа вздыхает: по правилам так нельзя.');
         this.hidden.push(d.trap === 'expired' ? 'expiredServed' : 'wrongPerson');
         this.phase = 2;
         this.advance();
