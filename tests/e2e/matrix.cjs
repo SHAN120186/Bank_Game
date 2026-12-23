@@ -56,8 +56,8 @@ function next() {
       fs.writeFileSync(path.join(dir, 'log.txt'), text);
       let s = null;
       try { s = JSON.parse(fs.readFileSync(path.join(dir, 'summary.json'), 'utf8')); } catch { /* the run crashed */ }
-      if (!s || code) bad.push(name);
       const lay = s ? Object.entries(s.layout).filter(([, v]) => v.bad.length).map(([k, v]) => `${k}: ${v.bad.join(', ')}`) : [];
+      if (!s || code || lay.length) bad.push(name);
       const scroll = s ? Object.entries(s.layout).filter(([k, v]) => v.scroll > 0 && /^(deposit|withdraw|exchange|utility|complaint)/.test(k)).map(([k, v]) => `${k} ${v.scroll}`) : [];
       console.log(`${code ? 'FAIL' : 'ok  '} ${name.padEnd(12)} ${s ? `${s.mode} ${s.view} · ${s.clients} clients, ${s.mistakes} wrong, vault ${s.topUps}, cash ${s.recon.join(' / ')}, ${s.seconds} s` : text.trim().split('\n').slice(0, 3).join(' | ')}`);
       if (s) for (const e of s.errors) console.log('       error:  ' + e.slice(0, 220));
