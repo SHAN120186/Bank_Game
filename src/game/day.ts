@@ -107,6 +107,9 @@ export function closeDay(st: GameState, shift: Shift, rec: Reconcile, todaysOutc
   const seatedSaved = res.filter((r) => !r.left).length;
   const hallNote = res.some((r) => r.left) ? `Ушли, не дождавшись: ${res.filter((r) => r.left).length}. Стулья и уют держат очередь.` : `Никто не ушёл из очереди (${seatedSaved} обслужено).`;
 
+  delete st.shift;
+  delete st.today;
+  st.closedDay = st.day;
   st.history.push({ day: st.day, served: servedList.length, left: res.length - servedList.length, score, stars: st.stars, earned: income, diff: rec.diff, found: rec.found });
 
   return {

@@ -20,15 +20,33 @@
 * {
   box-sizing: border-box;
 }
+[hidden] {
+  display: none !important;
+}
 
 html,
 body {
   margin: 0;
   height: 100%;
   background: var(--bg);
+  /* no pull-to-refresh: a swipe down must not reload the game */
+  overscroll-behavior: none;
+}
+/* taps, not gestures: no double-tap zoom, no text selection under a fast finger */
+button,
+summary,
+label,
+canvas {
+  touch-action: manipulation;
+}
+#app {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 #app {
+  height: 100vh;
   height: 100dvh;
   max-width: 560px;
   margin: 0 auto;
@@ -39,11 +57,47 @@ body {
 }
 /* while serving, the panel needs the room: the hall shrinks to a strip */
 #app.serving {
-  grid-template-rows: auto minmax(110px, 22dvh) 1fr;
+  grid-template-rows: auto minmax(110px, 18dvh) 1fr;
+}
+
+/* arranging the hall needs cells a finger can hit */
+#app[data-screen='build'] {
+  grid-template-rows: auto minmax(200px, min(46dvh, 84vw)) 1fr;
+}
+/* papers first: the hall is only a backdrop here */
+#app[data-screen='reconcile'],
+#app[data-screen='results'],
+#app[data-screen='final'] {
+  grid-template-rows: auto minmax(96px, 20dvh) 1fr;
+}
+/* a phone browser with its address bar: while serving, the hall gives way to a strip with the queue */
+@media (max-height: 759px) and (max-width: 959px) and (orientation: portrait) {
+  #app.serving {
+    grid-template-rows: auto auto 1fr;
+  }
+  #app[data-screen='morning'],
+  #app[data-screen='evening'] {
+    grid-template-rows: auto minmax(96px, 20dvh) 1fr;
+  }
+  #app.serving canvas.hall {
+    display: none;
+  }
+  #app.serving .queue-strip {
+    display: flex;
+  }
+  #app.serving .panel {
+    padding: 8px 10px calc(10px + env(safe-area-inset-bottom));
+    gap: 7px;
+  }
+  #app.serving ~ .toasts,
+  #app.serving .toasts {
+    top: calc(4px + env(safe-area-inset-top));
+  }
 }
 
 @media (min-width: 960px) {
   #app,
+  #app[data-screen],
   #app.serving {
     max-width: 1240px;
     grid-template-columns: 1fr 460px;
@@ -51,6 +105,50 @@ body {
     grid-template-areas: 'top top' 'hall panel';
     gap: 0 18px;
     padding: 0 18px 18px;
+  }
+}
+
+/* a phone lying on its side: hall on the left, work on the right */
+@media (orientation: landscape) and (max-height: 520px) and (max-width: 959px) {
+  #app,
+  #app[data-screen],
+  #app.serving {
+    max-width: none;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: 'top top' 'hall panel';
+  }
+  #app.serving {
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-areas: 'top top' 'hall hall' 'panel panel';
+  }
+  #app.serving canvas.hall {
+    display: none;
+  }
+  #app.serving .queue-strip {
+    display: flex;
+    height: 24px;
+  }
+  .topbar {
+    padding-top: calc(5px + env(safe-area-inset-top));
+    padding-bottom: 5px;
+  }
+  .panel {
+    padding: 8px calc(12px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  }
+  #app.serving .panel:has(> .widget) {
+    display: grid;
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+    grid-template-rows: repeat(3, min-content) 1fr;
+    align-items: start;
+    gap: 8px 12px;
+  }
+  #app.serving .panel > * {
+    grid-column: 1;
+  }
+  #app.serving .panel > .widget {
+    grid-column: 2;
+    grid-row: 1 / -1;
   }
 }
 
@@ -77,6 +175,20 @@ body {
 @media (max-width: 430px) {
   .topbar .date {
     display: none;
+  }
+}
+@media (max-width: 345px) {
+  .topbar {
+    gap: 6px;
+    padding-left: 10px;
+    padding-right: 10px;
+    font-size: 13px;
+  }
+  .top-info {
+    gap: 7px;
+  }
+  .topbar .stars {
+    letter-spacing: 0;
   }
 }
 .btn.note-btn {
@@ -110,25 +222,6 @@ body {
   margin-left: auto;
   font-weight: 650;
   color: var(--teal);
-}
-.topbar .charge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--teal);
-}
-.topbar .bar {
-  width: 54px;
-  height: 7px;
-  border-radius: 4px;
-  background: var(--line);
-  overflow: hidden;
-}
-.topbar .bar i {
-  display: block;
-  height: 100%;
-  background: linear-gradient(90deg, var(--teal), #5fc7bd);
-  transition: width 0.3s;
 }
 
 .stars {
@@ -170,10 +263,30 @@ canvas.hall {
   touch-action: manipulation;
 }
 
+/* queue strip: one ring per waiting client, same colours as over the heads in the hall */
+.queue-strip {
+  display: none;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.queue-strip i {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, var(--bg) 0 4px, transparent 4.5px),
+    conic-gradient(var(--c) var(--k), var(--line) 0);
+}
+
 /* ---------- panel ---------- */
 .panel {
   grid-area: panel;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 12px 12px calc(20px + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
@@ -352,9 +465,11 @@ details.rule.folded[open] {
   text-align: left;
 }
 .btn.preset {
+  text-align: left;
+}
+.btn.preset span {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
   gap: 2px;
 }
 .btn.preset small {
@@ -387,6 +502,21 @@ kbd {
 .actions > .btn {
   flex: 1;
 }
+.actions:empty {
+  display: none;
+}
+/* the way forward stays in sight under a long list */
+.actions.dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  margin: -6px 0 -12px;
+  padding: 12px 0 calc(12px + env(safe-area-inset-bottom));
+  background: linear-gradient(#f4efe600, var(--bg) 12px);
+}
+.actions > .btn.side {
+  flex: 0 0 auto;
+}
 .actions.col,
 .choices.col {
   flex-direction: column;
@@ -411,6 +541,13 @@ kbd {
 }
 .client .who {
   flex: 1;
+  min-width: 0;
+}
+.who-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .ticket {
   font-size: 12px;
@@ -634,13 +771,35 @@ svg.face.photo {
 }
 .keypad {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 6px;
 }
 .btn.key {
   font-size: 22px;
   min-height: 46px;
   padding: 4px;
+}
+.btn.key.del,
+.btn.key.zeros {
+  grid-column: 4;
+  background: #f1e8d8;
+}
+.btn.key.zero {
+  grid-column: 1 / span 3;
+}
+.btn.key-ok {
+  grid-column: 4;
+  grid-row: 3 / span 2;
+  padding: 4px 2px;
+}
+.keypad.short .btn.key-ok {
+  grid-row: 2 / span 3;
+}
+.btn.key-ok span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
 }
 
 /* check */
@@ -725,12 +884,14 @@ svg.face.photo {
 /* payout */
 .tray-head {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  white-space: nowrap; /* one line whatever the sum: a second line would push the buttons down */
 }
 .tray-total {
-  flex: 1;
-  font: 800 20px/1 'Onest Variable', system-ui;
+  margin-left: auto;
+  font: 800 clamp(15px, 4.7vw, 20px)/1.2 'Onest Variable', system-ui;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
@@ -740,14 +901,39 @@ svg.face.photo {
 .tray-total.over {
   color: var(--terra);
 }
+/* fixed height: the drawer below must not jump under the finger while notes are added */
 .tray {
-  min-height: 46px;
+  height: 84px;
+  overflow-y: auto;
   background: #ece2d0;
   border-radius: 10px;
   padding: 6px;
   display: flex;
   flex-wrap: wrap;
+  align-content: flex-start;
   gap: 6px;
+}
+.by {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.by .muted {
+  margin-right: 2px;
+}
+.by [data-test='tray-clear'] {
+  margin-left: auto;
+}
+.btn.seg {
+  min-height: 40px;
+  min-width: 56px;
+  padding: 6px 10px;
+  font-size: 14px;
+}
+.btn.seg.on {
+  border-color: var(--teal);
+  background: #e3f1ee;
+  box-shadow: inset 0 0 0 1px var(--teal);
 }
 .tray-item {
   font: inherit;
@@ -761,7 +947,7 @@ svg.face.photo {
 }
 .drawer {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
 }
 .cell-note {
@@ -774,11 +960,19 @@ svg.face.photo {
   display: flex;
   justify-content: center;
   cursor: pointer;
-  touch-action: none;
 }
 .cell-note .note.mini {
   width: 100%;
   max-width: 76px;
+}
+@media (max-width: 345px) {
+  .cell-note .note.mini {
+    padding: 0 4px;
+  }
+  .cell-note .note.mini .note-v {
+    font-size: 11px;
+    letter-spacing: -0.02em;
+  }
 }
 .cell-note .stock {
   position: absolute;
@@ -795,19 +989,22 @@ svg.face.photo {
 }
 
 /* visor */
-.visor {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
 .visor-btn {
-  align-self: flex-start;
   color: var(--teal);
   border-color: #9fd3cc;
   background: #eaf7f5;
 }
 .visor-btn.off {
   opacity: 0.5;
+}
+.who-top .visor-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 10px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 .hint {
   background: linear-gradient(90deg, #0f3b38, #1f6f6a);
@@ -948,7 +1145,7 @@ svg.face.photo {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 24px;
+  font-size: clamp(19px, 6.2vw, 24px);
   margin: 6px 0;
 }
 .event {
@@ -993,7 +1190,7 @@ svg.face.photo {
   opacity: 0.5;
 }
 
-/* toasts */
+/* toasts: over the hall, never over the client's card */
 .toasts {
   position: fixed;
   left: 50%;
@@ -1030,6 +1227,13 @@ svg.face.photo {
 .toast.out {
   opacity: 0;
   transform: translateY(-6px);
+}
+@media (min-width: 960px) {
+  .toasts {
+    left: calc(50% - 239px);
+    width: min(440px, 40vw);
+    top: 64px;
+  }
 }
 @keyframes tin {
   from {
@@ -1087,6 +1291,36 @@ svg.face.photo {
 .note-text {
   font: inherit;
   font-size: 16px;
+}
+
+/* short screens (phones, phones on their side, small laptops): a tighter version of every step */
+@media (max-height: 759px) and (max-width: 959px), (max-height: 660px) {
+  .serving .widget {
+    padding: 10px;
+    gap: 7px;
+  }
+  .serving .tray {
+    height: 47px;
+  }
+  .serving .field-wrap {
+    height: 48px;
+  }
+  .serving .btn.key {
+    min-height: 44px;
+  }
+  .serving .check-row {
+    grid-template-columns: 70px 1fr 1fr;
+    padding: 5px 8px;
+  }
+  .serving .rule {
+    padding: 6px 9px;
+    line-height: 1.3;
+  }
+  .serving .bubble {
+    padding: 6px 10px;
+    font-size: 14px;
+    line-height: 1.3;
+  }
 }
 
 .btn.danger {

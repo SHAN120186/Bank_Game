@@ -49,6 +49,10 @@ export function notesTotal(notes: Notes): number {
   return t;
 }
 
+export function countNotes(notes: Notes): number {
+  return Object.values(notes).reduce<number>((a, c) => a + (c ?? 0), 0);
+}
+
 export function addNotes(a: Notes, b: Notes, sign = 1): Notes {
   const out: Notes = { ...a };
   for (const [k, c] of Object.entries(b)) {

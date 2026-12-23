@@ -14,6 +14,8 @@ export interface PanelApi {
   stock: Notes;
   /** register keyboard handler for the active widget */
   onKey(fn: ((e: KeyboardEvent) => boolean) | null): void;
+  /** register a receiver for the visor's "ghost" value (shown in place, without a redraw) */
+  onGhost(fn: (v: string) => void): void;
 }
 
 /** One-line rule shown above the widget for the first few times (memo). */
@@ -24,7 +26,6 @@ export function ruleFor(s: OpSession): { key: string; text: string } | null {
     case 'greet':
       return { key: 'greet', text: 'Ответ на языке клиента — +1★. Язык слышно по приветствию.' };
     case 'countIn':
-      if (st.pocket !== null && !st.resolved) return { key: 'pocket', text: 'Машинка отложила купюру в карман: «СМЕШ» — чужой номинал. Коснись кармана.' };
       return { key: 'machine', text: 'П14. Зачисляем то, что посчитала машинка, а не то, что сказали или написали.' };
     case 'enter':
       if (kind === 'deposit') return { key: 'P14', text: 'П14. В поле — сумма с табло машинки, даже если клиент говорит другое.' };
@@ -37,9 +38,9 @@ export function ruleFor(s: OpSession): { key: string; text: string } | null {
     case 'choose':
       return { key: 'P5', text: 'П5. Клиент сдаёт валюту — курс покупки (меньший). Покупает — курс продажи (больший).' };
     case 'payout':
-      return { key: 'payout', text: 'Касание ячейки — +1 купюра, свайп вверх — +10. Итог подноса должен совпасть с полем.' };
+      return { key: 'payout', text: 'Касание ячейки кладёт купюру на поднос. Много купюр — переключи на «по 10». Итог подноса должен совпасть с полем.' };
     case 'talk':
-      return { key: 'talk', text: 'Все ответы вежливые — верный тот, что решает дело и говорит, что делать дальше.' };
+      return { key: 'talk', text: 'Верный ответ вежлив, решает дело и говорит, что делать дальше.' };
     default:
       return null;
   }
@@ -49,7 +50,7 @@ export function renderStep(s: OpSession, api: PanelApi): HTMLElement {
   const st = s.step;
   switch (st.t) {
     case 'greet':
-      return greet(st, s, api);
+      return greet(s, api);
     case 'countIn':
       return countIn(st, s, api);
     case 'enter':
@@ -67,7 +68,7 @@ export function renderStep(s: OpSession, api: PanelApi): HTMLElement {
   }
 }
 
-function greet(st: Extract<Step, { t: 'greet' }>, s: OpSession, api: PanelApi): HTMLElement {
+function greet(s: OpSession, api: PanelApi): HTMLElement {
   const langs: Lang[] = ['uz', 'ru', 'en'];
   api.onKey((e) => {
     const i = ['1', '2', '3'].indexOf(e.key);
@@ -81,7 +82,6 @@ function greet(st: Extract<Step, { t: 'greet' }>, s: OpSession, api: PanelApi): 
     {},
     h('div.w-title', {}, 'Поздоровайся'),
     h('div.choices', {}, ...langs.map((l, i) => button(h('span', {}, h('kbd', {}, String(i + 1)), GREETING[l]), () => api.act(() => s.greet(l)), 'choice', { 'data-test': `greet-${l}` }))),
-    h('div.muted', {}, 'Клиент сказал: «', st.line, '»'),
   );
 }
 
@@ -98,44 +98,53 @@ function countIn(st: Extract<Step, { t: 'countIn' }>, s: OpSession, api: PanelAp
   const machine = h('div.machine', {}, h('div.machine-top', {}, 'СЧЁТНАЯ МАШИНКА'), display);
   const pocket = h('div.pocket');
   const actions = h('div.actions');
-  let counted = false;
+  // one main button at a time: feed -> accept (Space and Enter always press the one that is shown)
+  const showAccept = (): void => {
+    display.textContent = s.machineReading();
+    stack.classList.add('gone');
+    actions.replaceChildren(button(h('span', {}, 'Принять ', h('kbd', {}, 'Enter')), () => api.act(() => s.acceptCount()), 'primary', { 'data-test': 'accept' }));
+  };
+  const showPocket = (d: number): void => {
+    display.textContent = s.machineReading();
+    stack.classList.add('gone');
+    actions.replaceChildren();
+    pocket.append(
+      h('div.pocket-card', {}, h('span.code', {}, 'СМЕШ'), noteEl(d), h('span', {}, 'Чужой номинал. Машинка отложила купюру.')),
+      h(
+        'div.choices',
+        {},
+        button(h('span', {}, h('kbd', {}, '1'), 'Вернуть клиенту'), () => api.act(() => s.resolvePocket('return')), 'choice', { 'data-test': 'pocket-return' }),
+        button(h('span', {}, h('kbd', {}, '2'), 'Добавить к взносу'), () => api.act(() => s.resolvePocket('add')), 'choice', { 'data-test': 'pocket-add' }),
+      ),
+    );
+    pocket.scrollIntoView({ block: 'nearest' });
+  };
   const run = (): void => {
-    if (counted) return;
-    counted = true;
+    if (!feed.isConnected || feed.disabled) return;
+    feed.disabled = true;
+    feed.textContent = 'Считает…';
     stack.classList.add('feeding');
     sfx.rustle(1.1);
     display.textContent = '…';
     window.setTimeout(() => {
       sfx.click();
-      display.textContent = s.machineReading();
-      stack.classList.add('gone');
-      if (st.pocket !== null && !st.resolved) {
-        pocket.append(
-          h('div.pocket-card', {}, h('span.code', {}, 'СМЕШ'), noteEl(st.pocket), h('span', {}, 'чужой номинал')),
-          h('div.choices', {}, button('Вернуть клиенту', () => api.act(() => s.resolvePocket('return')), 'choice', { 'data-test': 'pocket-return' }), button('Добавить к взносу', () => api.act(() => s.resolvePocket('add')), 'choice ghosty', { 'data-test': 'pocket-add' })),
-        );
-      } else {
-        actions.append(button('Принять', () => api.act(() => s.acceptCount()), 'primary', { 'data-test': 'accept' }));
-      }
+      if (st.pocket !== null && !st.resolved) showPocket(st.pocket);
+      else showAccept();
     }, 1100);
   };
-  if (st.resolved && st.pocket !== null) {
-    // second render after the pocket was resolved
-    counted = true;
-    stack.classList.add('gone');
-    display.textContent = s.machineReading();
-    actions.append(button('Принять', () => api.act(() => s.acceptCount()), 'primary', { 'data-test': 'accept' }));
-  } else {
-    actions.append(button(h('span', {}, 'В машинку ', h('kbd', {}, 'Пробел')), run, 'primary', { 'data-test': 'feed' }));
-    stack.addEventListener('click', run);
-  }
+  const feed = button(h('span', {}, 'В машинку ', h('kbd', {}, 'Пробел')), run, 'primary', { 'data-test': 'feed' });
+  stack.addEventListener('click', run);
+  if (st.resolved && st.pocket !== null) showAccept(); // second render, after the pocket was resolved
+  else actions.append(feed);
   api.onKey((e) => {
     if (e.key === ' ' || e.key === 'Enter') {
-      const b = actions.querySelector('button');
-      if (b) (b as HTMLButtonElement).click();
+      actions.querySelector('button')?.click();
       return true;
     }
-    return false;
+    const pick = e.key === '1' ? 'pocket-return' : e.key === '2' ? 'pocket-add' : null;
+    const b = pick ? pocket.querySelector<HTMLButtonElement>(`[data-test="${pick}"]`) : null;
+    b?.click();
+    return !!b;
   });
   box.append(h('div.w-title', {}, st.title), h('div.count-row', {}, stack, machine), pocket, actions);
   return box;
@@ -149,21 +158,23 @@ function enter(st: Extract<Step, { t: 'enter' }>, s: OpSession, api: PanelApi): 
   const update = (): void => {
     field.textContent = v ? formatVal(v, st.unit) : '';
     field.classList.toggle('empty', !v);
+    ok.disabled = !v;
     if (st.preview) preview.textContent = st.preview(v);
   };
   const press = (k: string): void => {
     sfx.click();
     if (k === '⌫') v = v.slice(0, -1);
-    else if (k === '000') v = (v + '000').slice(0, st.maxLen);
-    else if (v.length < st.maxLen) v = (v === '0' ? '' : v) + k;
+    else v = (v + k).slice(0, st.maxLen);
+    if (st.unit !== 'digits') v = v.replace(/^0+/, ''); // a sum never starts with zero, an account number may
     update();
   };
   const submit = (): void => {
     if (!v) return;
     api.act(() => s.enter(v));
   };
-  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', st.unit === 'digits' ? '' : '000', '0', '⌫'];
-  const pad = h('div.keypad', {}, ...keys.map((k) => (k ? button(k, () => press(k), 'key', { 'data-key': k }) : h('span'))));
+  // digits on the left, a column of actions on the right: the whole step fits a phone screen
+  const keys = ['1', '2', '3', '⌫', '4', '5', '6', ...(st.unit === 'digits' ? [] : ['000']), '7', '8', '9', '0'];
+  const pad = h(`div.keypad${st.unit === 'digits' ? '.short' : ''}` as 'div', {}, ...keys.map((k) => button(k, () => press(k), `key${k === '⌫' ? ' del' : k === '000' ? ' zeros' : k === '0' ? ' zero' : ''}`, { 'data-key': k, ...(k === '⌫' ? { 'aria-label': 'Стереть' } : {}) })));
   const back = pad.querySelector('[data-key="⌫"]');
   if (back) {
     let timer = 0;
@@ -173,8 +184,11 @@ function enter(st: Extract<Step, { t: 'enter' }>, s: OpSession, api: PanelApi): 
         update();
       }, 600);
     });
-    back.addEventListener('pointerup', () => window.clearTimeout(timer));
+    for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) back.addEventListener(ev, () => window.clearTimeout(timer));
   }
+  const ok = button(h('span', {}, 'Готово', h('kbd', {}, 'Enter')), submit, 'primary key-ok', { 'data-test': 'enter-ok' });
+  pad.append(ok);
+  api.onGhost((g) => (ghost.textContent = formatVal(g, st.unit)));
   api.onKey((e) => {
     if (/^\d$/.test(e.key)) press(e.key);
     else if (e.key === 'Backspace') press('⌫');
@@ -183,7 +197,8 @@ function enter(st: Extract<Step, { t: 'enter' }>, s: OpSession, api: PanelApi): 
     return true;
   });
   update();
-  const src = h(`div.source.${st.sourceKind}` as 'div', {}, st.source);
+  // what the client asks for is already in the bubble above: do not say it twice
+  const src = st.sourceKind === 'speech' ? null : h(`div.source.${st.sourceKind}` as 'div', {}, st.source);
   return h(
     'div.widget.enter',
     {},
@@ -191,9 +206,8 @@ function enter(st: Extract<Step, { t: 'enter' }>, s: OpSession, api: PanelApi): 
     src,
     st.info ? h('div.info', {}, st.info) : null,
     h('div.field-wrap', {}, ghost, field, h('span.unit', {}, st.unit === 'sum' ? 'сум' : st.unit === 'usd' ? '$' : '')),
-    preview,
+    st.preview ? preview : null,
     pad,
-    h('div.actions', {}, button(h('span', {}, 'Готово ', h('kbd', {}, 'Enter')), submit, 'primary', { 'data-test': 'enter-ok' })),
   );
 }
 
@@ -258,20 +272,22 @@ function choose(st: Extract<Step, { t: 'choose' }>, s: OpSession, api: PanelApi)
 
 function payout(st: Extract<Step, { t: 'payout' }>, s: OpSession, api: PanelApi): HTMLElement {
   const tray: Notes = {};
+  let by = 1; // notes per tap: 1 or 10
   const total = h('div.tray-total');
   const trayEl = h('div.tray');
-  const give = button('Отдать клиенту', () => api.act(() => s.payout(tray)), 'primary', { 'data-test': 'give' });
+  const give = button(h('span', {}, 'Отдать клиенту ', h('kbd', {}, 'Enter')), () => api.act(() => s.payout(tray)), 'primary', { 'data-test': 'give' });
   const cells = new Map<number, HTMLElement>();
   const refresh = (): void => {
     const t = notesTotal(tray);
     total.textContent = `${fmt(t)} / ${fmt(st.target)}`;
     total.classList.toggle('match', t === st.target);
     total.classList.toggle('over', t > st.target);
+    give.disabled = t === 0; // an empty tray is always a slip of the finger
     trayEl.replaceChildren(
       ...Object.entries(tray)
         .filter(([, c]) => (c ?? 0) > 0)
         .sort((a, b) => Number(b[0]) - Number(a[0]))
-        .map(([d, c]) => h('button.tray-item', { type: 'button', onclick: () => add(Number(d), -1), title: 'убрать одну' }, noteEl(Number(d), false, 'mini'), h('b', {}, `× ${c}`))),
+        .map(([d, c]) => h('button.tray-item', { type: 'button', onclick: () => add(Number(d), -by), title: 'убрать с подноса', 'data-tray': d }, noteEl(Number(d), false, 'mini'), h('b', {}, `× ${c}`))),
     );
     for (const [d, el] of cells) {
       const left = (api.stock[d] ?? 0) - (tray[d] ?? 0);
@@ -282,41 +298,39 @@ function payout(st: Extract<Step, { t: 'payout' }>, s: OpSession, api: PanelApi)
   };
   const add = (d: number, n: number): void => {
     const cur = tray[d] ?? 0;
-    const max = api.stock[d] ?? 0;
-    const next = Math.max(0, Math.min(max, cur + n));
-    if (next !== cur) sfx.click();
+    const next = Math.max(0, Math.min(api.stock[d] ?? 0, cur + n));
+    if (next === cur) return;
+    sfx.click();
     tray[d] = next;
     refresh();
   };
   const grid = h('div.drawer');
   for (const d of [...DENOMS].reverse()) {
     const cell = h('button.cell-note', { type: 'button', 'data-denom': String(d) }, noteEl(d, false, 'mini'), h('span.stock', {}, '0'));
-    let y0 = 0;
-    let moved = false;
-    cell.addEventListener('pointerdown', (e) => {
-      y0 = e.clientY;
-      moved = false;
-    });
-    cell.addEventListener('pointerup', (e) => {
-      if (y0 - e.clientY > 25) {
-        moved = true;
-        add(d, 10);
-      }
-    });
-    cell.addEventListener('click', () => {
-      if (!moved) add(d, 1);
-    });
+    let touch = false;
+    cell.addEventListener('pointerdown', (e) => (touch = e.pointerType !== 'mouse'));
+    cell.addEventListener('click', () => add(d, by));
     cell.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      add(d, 10);
+      e.preventDefault(); // right button: +10 (a long press on a phone does nothing)
+      if (!touch) add(d, 10);
     });
     cells.set(d, cell);
     grid.append(cell);
   }
+  const steps = [1, 10].map((n) =>
+    button(`по ${n}`, () => {
+      by = n;
+      steps.forEach((b, i) => {
+        b.classList.toggle('on', [1, 10][i] === n);
+        b.setAttribute('aria-pressed', String([1, 10][i] === n));
+      });
+    }, `seg${n === 1 ? ' on' : ''}`, { 'data-test': `by-${n}`, 'aria-pressed': String(n === 1) }),
+  );
   const clearBtn = button('Очистить', () => {
     for (const k of Object.keys(tray)) delete tray[Number(k)];
     refresh();
-  }, 'small ghosty');
+  }, 'small ghosty', { 'data-test': 'tray-clear' });
+  const retype = s.client.data.kind === 'withdraw' ? button('← Сумма', () => api.act(() => s.retypeSum()), 'ghosty side', { 'data-test': 'retype', title: 'Вернуться и исправить сумму' }) : null;
   api.onKey((e) => {
     if (e.key === 'Enter') {
       give.click();
@@ -328,12 +342,11 @@ function payout(st: Extract<Step, { t: 'payout' }>, s: OpSession, api: PanelApi)
   return h(
     'div.widget.payout',
     {},
-    h('div.w-title', {}, st.title, st.request ? h('span.req', {}, ` · ${st.request}`) : null),
-    h('div.tray-head', {}, h('span', {}, 'Поднос'), total, clearBtn),
+    h('div.tray-head', {}, h('span.w-title', {}, st.title), total),
     trayEl,
+    h('div.by', {}, h('span.muted', {}, 'Класть'), ...steps, clearBtn),
     grid,
-    h('div.muted', {}, 'Касание — +1, свайп вверх или правая кнопка — +10, касание купюры на подносе — −1'),
-    h('div.actions', {}, give),
+    h('div.actions', {}, retype, give),
   );
 }
 

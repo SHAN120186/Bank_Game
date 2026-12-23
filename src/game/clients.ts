@@ -1,6 +1,6 @@
 import { addDays, dayDate, dayPlan, fmtDate } from './calendar';
 import { splitAmount, type Notes } from './money';
-import { impostor, nearName, randomPerson, restyle } from './people';
+import { comparableTraits, impostor, nearName, randomPerson, restyle } from './people';
 import { hashSeed, Rng } from './rng';
 import type { Client, ExchangeData, Face, OpKind, UtilityData, WithdrawData } from './types';
 
@@ -41,9 +41,9 @@ function makeWithdraw(rng: Rng, day: number, trap: WithdrawData['trap'], amount?
   let expires = valid;
   if (trap === 'expired') expires = fmtDate(addDays(today, -1));
   if (trap === 'face') {
-    // someone else came with the owner's document: the live face differs in one stable trait
-    liveFace = restyle(rng, impostor(rng, p.face).face);
-    docFace = restyle(rng, p.face);
+    // someone else came with the owner's document: the live face differs in one stable trait,
+    // and only in a trait that is visible on both portraits
+    liveFace = impostor(rng, liveFace, comparableTraits(docFace, liveFace)).face;
   }
   if (trap === 'name') docName = nearName(rng, p.name);
   const pref: WithdrawData['pref'] = rng.chance(0.25) ? (rng.chance(0.5) ? 'large' : 'small') : 'none';

@@ -3,9 +3,9 @@ import { canPlace, cozyAt, decayAt, seats, startLayout } from '../../src/game/bu
 import { dayPlan, LAST_DAY, USD_BUY, USD_SELL } from '../../src/game/calendar';
 import { generateDay, generateExam } from '../../src/game/clients';
 import { closeDay, morningOutcomes, nextDay } from '../../src/game/day';
-import { fingerprints, Ledger, PRESETS } from '../../src/game/ledger';
-import { fmt, notesTotal, roundPayout, splitAmount } from '../../src/game/money';
-import { impostor, randomFace, sameStable } from '../../src/game/people';
+import { fingerprints, Ledger, MAX_PAYOUT_NOTES, PRESETS } from '../../src/game/ledger';
+import { countNotes, DENOMS, fmt, notesTotal, roundPayout, splitAmount } from '../../src/game/money';
+import { comparableTraits, impostor, randomFace, sameStable } from '../../src/game/people';
 import { dayScore, nextStars, rateClient } from '../../src/game/rating';
 import { Rng } from '../../src/game/rng';
 import { OpSession } from '../../src/game/session';
@@ -18,6 +18,28 @@ function memStore() {
   return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
 }
 
+/** What a player can really put on the tray: only notes that are in the drawer. */
+function fromDrawer(s: OpSession, amount: number): Record<number, number> {
+  const ledger = (s as unknown as { ledger: Ledger }).ledger;
+  const notes = splitAmount(amount, DENOMS, ledger.drawer);
+  if (!notes) throw new Error(`the drawer cannot pay ${amount}: ${JSON.stringify(ledger.drawer)}`);
+  return notes as Record<number, number>;
+}
+
+/** Bring a session to the given step with right answers. */
+function until(s: OpSession, t: string): void {
+  for (let i = 0; i < 30 && !s.done && s.step.t !== t; i++) solve(s);
+  expect(s.step.t).toBe(t);
+}
+
+function find(day: number, ok: (c: Client) => boolean): Client {
+  for (let seed = 1; seed < 500; seed++) {
+    const c = generateDay(day, seed).find(ok);
+    if (c) return c;
+  }
+  throw new Error('no such client');
+}
+
 /** Play the current step with the right answer. */
 function solve(s: OpSession): void {
   const sol = s.solution();
@@ -28,7 +50,7 @@ function solve(s: OpSession): void {
   if (sol.action === 'enter') s.enter(sol.arg as string);
   if (sol.action === 'check') s.check(sol.arg as number | null);
   if (sol.action === 'choose') s.choose(sol.arg as number);
-  if (sol.action === 'payout') s.payout(splitAmount(sol.arg as number, [200000, 100000, 50000, 20000, 10000, 5000, 2000, 1000]) ?? {});
+  if (sol.action === 'payout') s.payout(fromDrawer(s, sol.arg as number));
   if (sol.action === 'talk') s.talk(sol.arg as number);
 }
 
@@ -152,6 +174,179 @@ describe('sessions', () => {
       s.check(s.step.rows.findIndex((r) => r.mismatch));
     }
     expect(s.step.t).toBe('enter'); // back to typing the account
+  });
+});
+
+describe('the drawer can always pay', () => {
+  it('every payout of 120 weeks fits the drawer and a sane number of notes, with every morning preset', () => {
+    for (const preset of ['normal', 'small', 'large'] as const) {
+      let vault = 0;
+      for (let seed = 1; seed <= 120; seed++) {
+        for (let d = 1; d <= LAST_DAY; d++) {
+          const ledger = new Ledger(PRESETS[preset].notes);
+          for (const c of [...generateDay(d, seed), ...(d === LAST_DAY ? generateExam(seed) : [])]) {
+            const s = new OpSession(c, ledger, d, () => 600);
+            for (let i = 0; i < 30 && !s.done; i++) {
+              if (s.step.t === 'payout') expect(countNotes(fromDrawer(s, s.step.target))).toBeLessThanOrEqual(MAX_PAYOUT_NOTES);
+              solve(s);
+            }
+            expect(s.done).toBe(true);
+          }
+          expect(ledger.diff()).toBe(0);
+          expect(Object.values(ledger.drawer).every((n) => (n ?? 0) >= 0)).toBe(true);
+          vault += ledger.lines.filter((l) => l.kind === 'vault').length;
+        }
+      }
+      if (preset === 'small') expect(vault).toBeGreaterThan(0); // otherwise this test proves nothing
+    }
+  });
+
+  it('a vault line never becomes a suspect in the evening', () => {
+    const ledger = new Ledger({ 1000: 5 });
+    ledger.topUp(200000, 600);
+    expect(ledger.lines).toHaveLength(1);
+    expect(ledger.diff()).toBe(0);
+    ledger.pay({ 200000: 1 }); // a note lost
+    for (const f of ledger.candidates()) expect(f.lineIds).toEqual([]);
+  });
+});
+
+describe('typed sums', () => {
+  it('a sum without its zeros is stopped by the system and costs nothing', () => {
+    const c = find(1, (x) => x.data.kind === 'withdraw' && x.data.trap === 'none');
+    const s = new OpSession(c, new Ledger(PRESETS.normal.notes), 1, () => 600);
+    until(s, 'enter');
+    s.enter(String((c.data.kind === 'withdraw' ? c.data.amount : 0) / 1000));
+    expect(s.step.t).toBe('enter');
+    s.enter('0');
+    expect(s.step.t).toBe('enter');
+    expect(s.noticed).toBe(false);
+  });
+
+  it('a wrong withdrawal sum can be retyped before the money is handed over', () => {
+    const c = find(1, (x) => x.data.kind === 'withdraw' && x.data.trap === 'none');
+    const ledger = new Ledger(PRESETS.normal.notes);
+    const s = new OpSession(c, ledger, 1, () => 600);
+    until(s, 'enter');
+    s.enter('50000');
+    expect(s.step.t).toBe('payout');
+    s.retypeSum();
+    expect(s.step.t).toBe('enter');
+    playSession(s);
+    expect(s.noticed).toBe(false);
+    expect(ledger.diff()).toBe(0);
+  });
+
+  it('a wrong withdrawal sum handed over is noticed, and both the money and the journal are corrected', () => {
+    for (const delta of [-50000, 50000]) {
+      const c = find(1, (x) => x.data.kind === 'withdraw' && x.data.trap === 'none' && x.data.amount > 500000);
+      const amount = c.data.kind === 'withdraw' ? c.data.amount : 0;
+      const ledger = new Ledger(PRESETS.normal.notes);
+      const s = new OpSession(c, ledger, 1, () => 600);
+      until(s, 'enter');
+      s.enter(String(amount + delta));
+      s.payout(fromDrawer(s, amount + delta));
+      expect(s.done).toBe(true);
+      expect(s.noticed).toBe(true);
+      expect(ledger.lines.at(-1)?.amount).toBe(-amount);
+      expect(ledger.diff()).toBe(0);
+    }
+  });
+
+  it('an extra note on the tray still becomes an evening shortage when the client keeps silent', () => {
+    const c = find(1, (x) => x.data.kind === 'withdraw' && x.data.trap === 'none' && !x.strict);
+    const amount = c.data.kind === 'withdraw' ? c.data.amount : 0;
+    const ledger = new Ledger(PRESETS.normal.notes);
+    const s = new OpSession(c, ledger, 1, () => 600);
+    until(s, 'payout');
+    s.payout(fromDrawer(s, amount + 5000));
+    expect(ledger.diff()).toBe(-5000);
+    expect(ledger.culprits()).toHaveLength(1);
+  });
+});
+
+describe('impostors', () => {
+  it('always differ in something the player can see on both portraits', () => {
+    let n = 0;
+    for (let seed = 1; seed <= 400; seed++) {
+      for (const c of [...generateDay(3, seed), ...generateExam(seed)]) {
+        if (c.data.kind !== 'withdraw' || c.data.trap !== 'face') continue;
+        n++;
+        const doc = c.data.doc.face;
+        const live = c.person.face;
+        const seen = comparableTraits(doc, live).filter((t) => doc[t] !== live[t]);
+        expect(seen).toHaveLength(1);
+      }
+    }
+    expect(n).toBeGreaterThan(300);
+  });
+});
+
+describe('a slow beginner', () => {
+  const playSlowly = (day: number, seed: number, secPerClient: number): number => {
+    const st = newGame(seed);
+    st.day = day;
+    const shift = new Shift(st, 'normal');
+    let busy = 0;
+    for (let t = 0; t < 40000 && shift.phase !== 'over'; t++) {
+      if (shift.phase === 'lunch') shift.finishLunch();
+      if (!shift.session) shift.callNext();
+      if (shift.session && (busy += 0.1) >= secPerClient) {
+        playSession(shift.session);
+        shift.completeSession();
+        busy = 0;
+      }
+      shift.tick(0.1);
+    }
+    expect(shift.phase).toBe('over');
+    return shift.results.filter((r) => r.left).length;
+  };
+  it('never loses a client on day 1, even at three minutes per client', () => {
+    for (let seed = 1; seed <= 12; seed++) for (const sec of [60, 100, 180]) expect(playSlowly(1, seed, sec)).toBe(0);
+  });
+  it('can still lose clients later in the week', () => {
+    expect([1, 2, 3, 4, 5, 6].some((seed) => playSlowly(4, seed, 180) > 0)).toBe(true);
+  });
+});
+
+describe('a closed tab', () => {
+  it('continues the same day after the last served client', () => {
+    const st = newGame(31);
+    const shift = new Shift(st, 'normal');
+    const step = (sh: Shift): void => {
+      if (!sh.session) sh.callNext();
+      if (sh.session) {
+        playSession(sh.session);
+        sh.completeSession();
+      }
+      sh.tick(0.5);
+    };
+    while (shift.results.length < 3) step(shift);
+    const store = memStore();
+    st.shift = shift.save();
+    save(st, store);
+    // whatever happens after the save does not leak into it
+    step(shift);
+    const st2 = load(store);
+    expect(st2?.shift?.results).toHaveLength(3);
+    const again = Shift.restore(st2 as NonNullable<typeof st2>, (st2 as NonNullable<typeof st2>).shift as NonNullable<typeof st.shift>);
+    let guard = 0;
+    while (again.phase !== 'over' && guard++ < 20000) step(again);
+    expect(again.phase).toBe('over');
+    expect(again.results).toHaveLength(dayPlan(1).clients);
+    expect(new Set(again.results.map((r) => r.clientId)).size).toBe(dayPlan(1).clients);
+    expect(again.ledger.diff()).toBe(0);
+  });
+
+  it('a counted day is marked, so the evening is not replayed', () => {
+    const st = newGame(5);
+    const shift = new Shift(st, 'normal');
+    st.shift = shift.save();
+    closeDay(st, shift, { diff: 0, found: false }, []);
+    expect(st.closedDay).toBe(1);
+    expect(st.shift).toBeUndefined();
+    nextDay(st);
+    expect(st.closedDay).not.toBe(st.day);
   });
 });
 

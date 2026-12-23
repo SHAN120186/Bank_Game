@@ -1,7 +1,7 @@
 import { decayAt, DOOR, QUEUE_SPOTS, seats, WINDOW_SPOT } from './build';
 import { dayPlan, NORM, type DayPlan } from './calendar';
 import { generateDay, generateExam } from './clients';
-import { Ledger, PRESETS } from './ledger';
+import { Ledger, PRESETS, type LedgerSave } from './ledger';
 import { notesTotal } from './money';
 import { rateClient, reward, type ServeResult } from './rating';
 import { OpSession, type Hint } from './session';
@@ -33,14 +33,40 @@ export interface Outcome {
   score: number;
 }
 
+/** A working day in progress, stored after every client: a closed tab costs one client, not the whole day. */
+export interface ShiftSave {
+  day: number;
+  ledger: LedgerSave;
+  pending: Client[];
+  exam: Client[];
+  entries: Entry[];
+  clock: number;
+  phase: ShiftPhase;
+  lunchDone: boolean;
+  results: ServeResult[];
+  outcomes: Outcome[];
+  modifiers: number[];
+  charge: number;
+  cleanStreak: number;
+  clearHeadToday: number;
+  examResults: boolean[];
+}
+
+/** Plain data only; JSON works in every browser, structuredClone does not. */
+function copy<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T;
+}
+
 const WALK = 1.6; // cells per real second
+/** Day 1 teaches the rings over the heads but nobody walks out, however slowly a beginner plays. */
+const FIRST_DAY_DECAY = 0.3;
 
 /** One working day: clock, queue, the client at the window, the visor charge. */
 export class Shift {
   readonly plan: DayPlan;
   readonly st: GameState;
-  readonly ledger: Ledger;
-  readonly entries: Entry[] = [];
+  ledger: Ledger;
+  entries: Entry[] = [];
   private pending: Client[];
   private exam: Client[] = [];
   session: OpSession | null = null;
@@ -70,6 +96,47 @@ export class Shift {
     this.pending.forEach((c, i) => (c.ticket = `К-${String(i + 1).padStart(3, '0')}`));
     if (this.plan.exam) this.exam = generateExam(st.seed);
     this.clock = this.plan.open;
+  }
+
+  save(): ShiftSave {
+    return copy({
+      day: this.st.day,
+      ledger: this.ledger.save(),
+      pending: this.pending,
+      exam: this.exam,
+      entries: this.entries,
+      clock: this.clock,
+      phase: this.phase,
+      lunchDone: this.lunchDone,
+      results: this.results,
+      outcomes: this.outcomes,
+      modifiers: this.modifiers,
+      charge: this.charge,
+      cleanStreak: this.cleanStreak,
+      clearHeadToday: this.clearHeadToday,
+      examResults: this.examResults,
+    });
+  }
+
+  static restore(st: GameState, saved: ShiftSave): Shift {
+    const s = copy(saved);
+    const sh = new Shift(st, 'normal');
+    sh.ledger = Ledger.restore(s.ledger);
+    sh.pending = s.pending;
+    sh.exam = s.exam;
+    // whoever stood at the window goes back to the queue: an unfinished operation is not stored
+    sh.entries = s.entries.map((e) => (e.state === 'window' ? { ...e, state: 'waiting' as const } : e));
+    sh.clock = s.clock;
+    sh.phase = s.phase;
+    sh.lunchDone = s.lunchDone;
+    sh.results = s.results;
+    sh.outcomes = s.outcomes;
+    sh.modifiers = s.modifiers;
+    sh.charge = s.charge;
+    sh.cleanStreak = s.cleanStreak;
+    sh.clearHeadToday = s.clearHeadToday;
+    sh.examResults = s.examResults;
+    return sh;
   }
 
   get visorOn(): boolean {
@@ -111,7 +178,7 @@ export class Shift {
       if (!this.doorsClosed) {
         for (const e of this.entries) {
           if (e.state !== 'waiting') continue;
-          const k = decayAt(this.st.layout, Math.floor(e.x), Math.floor(e.y), e.seated, this.plan.terminal || this.st.terminalFixed) * (this.st.calm ? 0.5 : 1);
+          const k = decayAt(this.st.layout, Math.floor(e.x), Math.floor(e.y), e.seated, this.plan.terminal || this.st.terminalFixed) * (this.st.calm ? 0.5 : 1) * (this.st.day === 1 ? FIRST_DAY_DECAY : 1);
           e.patienceLeft -= step * k;
           if (e.patienceLeft < e.client.patience * 0.2) e.wentRed = true;
           if (e.patienceLeft <= 0 && !e.client.exam) this.leave(e);

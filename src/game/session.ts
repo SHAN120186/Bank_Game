@@ -1,7 +1,7 @@
 import { addressFor, providerFor } from './clients';
 import { dayDate, fmtDate, OP_LABEL, parseDate, USD_BUY, USD_SELL } from './calendar';
-import type { Ledger } from './ledger';
-import { DENOMS, fmt, fmtSum, notesTotal, roundPayout, type Notes } from './money';
+import { bundlesText, type Ledger } from './ledger';
+import { addNotes, DENOMS, fmt, fmtSum, notesTotal, roundPayout, splitAmount, type Notes } from './money';
 import { GREETING, sameStable } from './people';
 import type { Client, ComplaintData, DepositData, ExchangeData, Face, Lang, UtilityData, WithdrawData } from './types';
 
@@ -24,7 +24,7 @@ export type Step =
   | { t: 'enter'; title: string; source: string; sourceKind: 'speech' | 'receipt' | 'machine'; unit: 'sum' | 'usd' | 'digits'; maxLen: number; info?: string; preview?: (v: string) => string }
   | { t: 'check'; title: string; rows: CheckRow[] }
   | { t: 'choose'; title: string; prompt: string; options: { label: string; sub: string }[] }
-  | { t: 'payout'; title: string; target: number; pref: WithdrawData['pref']; request: string }
+  | { t: 'payout'; title: string; target: number }
   | { t: 'talk'; line: string; options: string[] }
   | { t: 'done' };
 
@@ -168,14 +168,20 @@ export class OpSession {
     } else if (this.phase === 2) {
       this.step = { t: 'enter', title: 'Введи сумму выдачи', source: `Клиент: «Хочу снять ${fmtSum(d.amount)}»`, sourceKind: 'speech', unit: 'sum', maxLen: 10, info: `Остаток на счёте: ${fmtSum(d.balance)}` };
     } else if (this.phase === 3) {
-      const request = d.pref === 'large' ? 'Крупными купюрами' : d.pref === 'small' ? 'С пятитысячными' : '';
-      this.step = { t: 'payout', title: 'Собери выдачу на поднос', target: this.entered, pref: d.pref, request };
+      this.askVault(this.entered);
+      this.step = { t: 'payout', title: 'Выдай деньги', target: this.entered };
     } else if (this.phase === 10) {
       // refusal talk
       this.step = { t: 'talk', line: d.trap === 'expired' ? '«Как это — не выдадите? Это же мои деньги!»' : '«Что-то не так?»', options: this.refusalOptions(d) };
     } else {
       this.finish();
     }
+  }
+
+  /** The drawer must always be able to pay: the vault helps before the tray opens. */
+  private askVault(amount: number): void {
+    const brought = this.ledger.topUp(amount, this.now());
+    if (brought) this.say('info', `В ящике мало купюр: Мавлюда-опа принесла из хранилища ${bundlesText(brought)}.`);
   }
 
   private flowExchange(d: ExchangeData): void {
@@ -204,7 +210,9 @@ export class OpSession {
         preview: (v) => (v ? `${v} × ${fmt(rate)} = ${fmtSum(Number(v) * rate)} → выдать ${fmtSum(roundPayout(Number(v) * rate))}` : ''),
       };
     } else if (this.phase === 4) {
-      this.step = { t: 'payout', title: 'Выдай сумы', target: roundPayout(this.entered * this.chosenRate), pref: 'none', request: '' };
+      const target = roundPayout(this.entered * this.chosenRate);
+      this.askVault(target);
+      this.step = { t: 'payout', title: 'Выдай сумы', target };
     } else {
       this.finish();
     }
@@ -233,10 +241,8 @@ export class OpSession {
       const actual = notesTotal(this.received);
       // the system takes exactly the entered amount; change goes back to the client
       this.ledger.record({ time: this.now(), ticket: this.client.ticket, name: this.client.person.name, kind: 'utility', label: `${d.provider}, л/с ${this.accountText}`, amount: this.entered, actual: Math.min(actual, this.entered), replay: `квитанция ${d.account} · набрано ${this.accountText}` });
-      if (actual > this.entered) {
-        // client paid more than entered: we return change; nothing changes in the drawer balance
-        this.ledger.pay(changeNotes(actual - this.entered));
-      }
+      // client paid more than entered: the change goes back, the drawer balance stays right
+      if (actual > this.entered) this.ledger.take(actual - this.entered, this.now());
       if (this.accountText !== d.account) this.hidden.push('wrongAccount');
       this.finish();
     }
@@ -332,6 +338,11 @@ export class OpSession {
     if (s.t !== 'enter') return;
     const v = value.replace(/\D/g, '');
     if (!v) return;
+    if (s.unit === 'sum' && (Number(v) === 0 || Number(v) % 1000 !== 0)) {
+      // "650" instead of "650 000": the smallest note is 1 000, such a sum cannot be paid or taken
+      this.say('warn', 'Система: мельче 1 000 купюр нет. Проверь, все ли нули на месте.');
+      return;
+    }
     this.entered = Number(v);
     const d = this.client.data;
     if (d.kind === 'utility' && this.phase === 1) this.accountText = v;
@@ -414,38 +425,55 @@ export class OpSession {
     this.advance();
   }
 
+  /** Payout step: go back and retype the sum (a typo noticed before the money is handed over). */
+  retypeSum(): void {
+    if (this.step.t !== 'payout' || this.client.data.kind !== 'withdraw') return;
+    this.phase = 2;
+    this.advance();
+  }
+
   payout(tray: Notes): void {
     const s = this.step;
     if (s.t !== 'payout') return;
     const d = this.client.data;
+    if (d.kind !== 'withdraw' && d.kind !== 'exchange') return;
     const total = notesTotal(tray);
     // the client expects what they asked for (exchange: what the board's buy rate gives)
-    const expectedByClient = d.kind === 'withdraw' ? d.amount : d.kind === 'exchange' ? roundPayout(d.usdTotal * USD_BUY) : s.target;
+    const expected = d.kind === 'withdraw' ? d.amount : roundPayout(d.usdTotal * USD_BUY);
     let given = tray;
-    let returned: Notes = {};
-    if (total < expectedByClient) {
+    let paid = total;
+    this.ledger.pay(tray);
+    const settle = (): void => {
+      // whatever is on the tray, the client ends up with exactly what is due
+      if (total < expected) given = addNotes(tray, this.ledger.take(expected - total, this.now()));
+      else if (total > expected) this.ledger.receive(splitAmount(total - expected, DENOMS) ?? {});
+      paid = expected;
+    };
+    if (d.kind === 'withdraw' && this.entered !== d.amount) {
+      // a wrong sum in the field: the client sees it on the slip, so both the record and the money are corrected
       this.noticed = true;
-      this.say('bad', `Клиент пересчитал: «Тут ${fmtSum(total)}, а должно быть ${fmtSum(expectedByClient)}». Доплачиваем.`);
-      const extra = changeNotes(expectedByClient - total);
-      given = mergeNotes(tray, extra);
-    } else if (total > expectedByClient) {
+      this.say('bad', `Клиент: «Я просил ${fmtSum(d.amount)}, а в чеке ${fmtSum(this.entered)}!» Исправляем и запись, и выдачу.`);
+      this.entered = d.amount;
+      settle();
+    } else if (total < expected) {
+      this.noticed = true;
+      this.say('bad', `Клиент пересчитал: «Тут ${fmtSum(total)}, а должно быть ${fmtSum(expected)}». Доплачиваем.`);
+      settle();
+    } else if (total > expected) {
       if (this.client.strict) {
         this.noticed = true;
         this.say('warn', 'Клиент честно возвращает лишнее: «Вы мне больше дали».');
-        returned = changeNotes(total - expectedByClient);
+        settle();
       } else {
         this.say('info', 'Клиент забирает деньги и уходит.');
       }
     }
-    this.ledger.pay(given);
-    this.ledger.receive(returned);
-    const paid = notesTotal(given) - notesTotal(returned);
     if (d.kind === 'withdraw') {
       if (d.pref === 'large') this.prefMet = (given[200000] ?? 0) * 200000 >= paid * 0.6;
       if (d.pref === 'small') this.prefMet = (given[5000] ?? 0) >= 2;
       if (d.pref !== 'none') this.say(this.prefMet ? 'ok' : 'info', this.prefMet ? 'Клиенту понравилось, как собрана выдача.' : 'Просьбу о купюрах не учли.');
       this.ledger.record({ time: this.now(), ticket: this.client.ticket, name: this.client.person.name, kind: 'withdraw', label: 'Выдача со счёта', amount: -this.entered, actual: -paid, replay: `поднос ${fmt(paid)} · поле ${fmt(this.entered)}` });
-    } else if (d.kind === 'exchange') {
+    } else {
       const right = roundPayout(this.entered * USD_BUY);
       this.ledger.record({ time: this.now(), ticket: this.client.ticket, name: this.client.person.name, kind: 'exchange', label: `Покупка ${this.entered} $`, amount: -right, actual: -paid, replay: `выдано ${fmt(paid)} · по курсу покупки ${fmt(right)}`, usd: this.entered, rateUsed: this.chosenRate, rateRight: USD_BUY });
     }
@@ -562,24 +590,4 @@ export class OpSession {
   get label(): string {
     return OP_LABEL[this.client.op];
   }
-}
-
-/** Notes for an amount using the drawer's denominations (unlimited stock). */
-export function changeNotes(amount: number): Notes {
-  const out: Notes = {};
-  let rest = amount;
-  for (const d of [...DENOMS].reverse()) {
-    const n = Math.floor(rest / d);
-    if (n > 0) {
-      out[d] = n;
-      rest -= n * d;
-    }
-  }
-  return out;
-}
-
-function mergeNotes(a: Notes, b: Notes): Notes {
-  const out: Notes = { ...a };
-  for (const [k, c] of Object.entries(b)) out[Number(k)] = (out[Number(k)] ?? 0) + (c ?? 0);
-  return out;
 }

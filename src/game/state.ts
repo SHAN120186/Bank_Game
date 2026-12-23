@@ -1,5 +1,5 @@
 import { startLayout } from './build';
-import type { Outcome } from './shift';
+import type { Outcome, ShiftSave } from './shift';
 import type { FollowUp, PlacedItem } from './types';
 
 export const SAVE_KEY = 'bank-teller-save-v1';
@@ -26,6 +26,11 @@ export interface GameState {
   history: DayRecord[];
   muted: boolean;
   calm: boolean;
+  /** the day in progress (doors are open), with the morning outcomes already paid */
+  shift?: ShiftSave;
+  today?: Outcome[];
+  /** last day whose results are already counted: a reload in the evening must not replay it */
+  closedDay?: number;
 }
 
 export interface DayRecord {

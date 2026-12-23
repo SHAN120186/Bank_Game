@@ -1,4 +1,4 @@
-import { addNotes, DENOMS, notesTotal, type Notes } from './money';
+import { addNotes, countNotes, DENOMS, fmt, notesTotal, splitAmount, type Notes } from './money';
 import type { Fingerprint, JournalLine } from './types';
 
 /** Morning cash presets (week 1: only sums). */
@@ -20,6 +20,18 @@ export const PRESETS: Record<'normal' | 'small' | 'large', { label: string; hint
   },
 };
 
+/** A bundle from the vault: 100 notes of one value under a paper band (rule П15). */
+export const BUNDLE = 100;
+/** A payout should not need more notes than this when the vault can help. */
+export const MAX_PAYOUT_NOTES = 60;
+
+export interface LedgerSave {
+  drawer: Notes;
+  usd: Notes;
+  start: number;
+  lines: JournalLine[];
+}
+
 export class Ledger {
   drawer: Notes;
   usd: Notes = {};
@@ -32,6 +44,19 @@ export class Ledger {
     this.start = notesTotal(start);
   }
 
+  save(): LedgerSave {
+    return { drawer: this.drawer, usd: this.usd, start: this.start, lines: this.lines };
+  }
+  static restore(s: LedgerSave): Ledger {
+    const l = new Ledger({});
+    l.drawer = { ...s.drawer };
+    l.usd = { ...s.usd };
+    (l as { start: number }).start = s.start;
+    l.lines = s.lines.map((x) => ({ ...x }));
+    l.seq = l.lines.reduce((m, x) => Math.max(m, x.id), 0);
+    return l;
+  }
+
   receive(notes: Notes): void {
     this.drawer = addNotes(this.drawer, notes, 1);
   }
@@ -40,6 +65,35 @@ export class Ledger {
   }
   receiveUsd(notes: Notes): void {
     this.usd = addNotes(this.usd, notes, 1);
+  }
+
+  /**
+   * Make sure `amount` can be put on the tray from the drawer with a sane number of notes.
+   * If it cannot, the vault sends whole bundles and the journal gets a line that balances itself.
+   * Returns what was brought, or null when the drawer copes on its own.
+   */
+  topUp(amount: number, time: number): Notes | null {
+    const ideal = splitAmount(amount, DENOMS);
+    if (!ideal) return null;
+    const own = splitAmount(amount, DENOMS, this.drawer);
+    if (own && countNotes(own) <= Math.max(MAX_PAYOUT_NOTES, countNotes(ideal))) return null;
+    const brought: Notes = {};
+    for (const [k, need] of Object.entries(ideal)) {
+      const lack = (need ?? 0) - Math.max(0, this.drawer[Number(k)] ?? 0);
+      if (lack > 0) brought[Number(k)] = Math.ceil(lack / BUNDLE) * BUNDLE;
+    }
+    const sum = notesTotal(brought);
+    this.receive(brought);
+    this.record({ time, ticket: '—', name: 'Хранилище', kind: 'vault', label: 'Подкрепление из хранилища', amount: sum, actual: sum, replay: `принято ${bundlesText(brought)}, бандероли целые` });
+    return brought;
+  }
+
+  /** Exact notes for an amount, taken from what is really in the drawer. */
+  take(amount: number, time: number): Notes {
+    this.topUp(amount, time);
+    const notes = splitAmount(amount, DENOMS, this.drawer) ?? {};
+    this.pay(notes);
+    return notes;
   }
 
   record(line: Omit<JournalLine, 'id'>): JournalLine {
@@ -69,12 +123,23 @@ export class Ledger {
   }
 }
 
-export function fingerprints(diff: number, lines: JournalLine[]): { fp: Fingerprint; lineIds: number[] }[] {
+/** "100 × 200 000 и 100 × 1 000" */
+export function bundlesText(n: Notes): string {
+  return Object.entries(n)
+    .map(([d, c]) => [Number(d), c ?? 0] as const)
+    .filter(([, c]) => c > 0)
+    .sort((a, b) => b[0] - a[0])
+    .map(([d, c]) => `${c} × ${fmt(d)}`)
+    .join(' и ');
+}
+
+export function fingerprints(diff: number, all: JournalLine[]): { fp: Fingerprint; lineIds: number[] }[] {
   if (diff === 0) return [];
   const d = Math.abs(diff);
+  const lines = all.filter((l) => l.kind !== 'vault'); // vault bundles are counted by two people: never suspects
   const out: { fp: Fingerprint; lineIds: number[] }[] = [];
   if ((DENOMS as readonly number[]).includes(d)) {
-    out.push({ fp: 'note', lineIds: lines.filter((l) => l.kind !== 'vault' && l.amount !== 0).map((l) => l.id) });
+    out.push({ fp: 'note', lineIds: lines.filter((l) => l.amount !== 0).map((l) => l.id) });
   }
   const same = lines.filter((l) => Math.abs(l.amount) === d).map((l) => l.id);
   if (same.length) out.push({ fp: 'line', lineIds: same });

@@ -1,8 +1,8 @@
-import { canPlace, CATALOG, item } from '../game/build';
+import { canPlace, CATALOG, GRID_W, item, startLayout } from '../game/build';
 import { dayLabel, dayPlan, LAST_DAY, OP_LABEL, USD_BUY, USD_SELL } from '../game/calendar';
 import { closeDay, morningOutcomes, nextDay, type DaySummary, type Reconcile } from '../game/day';
 import { FP_HINT, FP_LABEL, PRESETS } from '../game/ledger';
-import { fmt, fmtSum, splitAmount } from '../game/money';
+import { DENOMS, fmt, fmtSum, splitAmount } from '../game/money';
 import { halfStars, xpForLevel } from '../game/rating';
 import type { OpSession } from '../game/session';
 import { fmtClock, Shift, type Outcome } from '../game/shift';
@@ -15,6 +15,12 @@ import { button, clear, h } from './dom';
 import { Hall } from './hall';
 import { renderStep, ruleFor, type PanelApi } from './panel';
 import { openNote, openReport } from './report';
+
+/** Below this height (a phone browser with its address bar) the hall gives way to the queue strip. Keep in sync with style.css. */
+const SHORT_SCREEN = 760;
+/** A second tap this soon after a new screen appeared was meant for the old one. */
+const DOUBLE_TAP_MS = 250;
+const EMPTY_HALL = startLayout();
 
 type Screen = 'title' | 'morning' | 'shift' | 'reconcile' | 'results' | 'evening' | 'build' | 'final';
 
@@ -35,12 +41,24 @@ export class App {
   private keyHandler: ((e: KeyboardEvent) => boolean) | null = null;
   private ghost: string | null = null;
   private hintText: string | null = null;
+  private hintEl: HTMLElement | null = null;
+  private setGhost: ((v: string) => void) | null = null;
   private summary: DaySummary | null = null;
   private reconcile: Reconcile | null = null;
   private buildSel: string | null = null;
   private hover: { x: number; y: number } | null = null;
   private t = 0;
   private showingResult: string | null = null;
+  private topKey = '';
+  /** when the panel was last replaced: a fast second tap must not land on the next screen */
+  private panelAt = 0;
+  private view = '';
+  /** rings of the waiting clients: replaces the hall on short screens while someone is at the window */
+  private queue = h('div.queue-strip');
+  private queueKey = '';
+  private visorBtn: HTMLButtonElement | null = null;
+  /** focus came from the Tab key: Enter/Space then belong to the focused button */
+  private tabbing = false;
   private ruleCounted = new Set<string>();
   private tornBundleDone = false;
   timeScale = 1;
@@ -49,7 +67,6 @@ export class App {
   private log: PlayLog = loadLog(safeStorage()) ?? emptyLog(deviceLabel());
   private pend: { id: string; steps: Record<string, number>; sec: number; hints: number } | null = null;
   private reconStart = 0;
-  private layoutAtBuild: string[] = [];
   private logSavedAt = 0;
 
   constructor(root: HTMLElement) {
@@ -58,21 +75,29 @@ export class App {
     this.topInfo = h('div.top-info');
     this.noteBtn = button('✎', () => this.addNote(), 'note-btn', { title: 'Заметка для разработчиков: что непонятно', 'aria-label': 'Заметка для разработчиков', 'data-test': 'note' });
     this.top.append(this.topInfo, this.noteBtn);
-    this.hallWrap = h('div.hall-wrap', {}, this.hall.canvas);
+    this.hallWrap = h('div.hall-wrap', {}, this.hall.canvas, this.queue);
     this.panel = h('main.panel');
     this.toasts = h('div.toasts', { 'aria-live': 'polite' });
     root.append(this.top, this.hallWrap, this.panel, this.toasts);
     this.root = root;
     new ResizeObserver(() => this.hall.resize()).observe(this.hallWrap);
-    window.addEventListener('keydown', (e) => {
-      if (e.target instanceof HTMLInputElement) return;
-      if (this.keyHandler?.(e)) e.preventDefault();
-      else if ((e.key === 'v' || e.key === 'м') && this.screen === 'shift') this.useVisor();
-    });
+    window.addEventListener('keydown', (e) => this.onKeyDown(e));
+    window.addEventListener('pointerdown', () => (this.tabbing = false), true);
+    this.panel.addEventListener(
+      'click',
+      (e) => {
+        if (e.isTrusted && e.detail > 0 && performance.now() - this.panelAt < DOUBLE_TAP_MS) {
+          e.stopPropagation();
+          e.preventDefault();
+        }
+      },
+      true,
+    );
     this.hall.canvas.addEventListener('pointermove', (e) => {
-      if (this.screen !== 'build') return;
-      this.hover = this.hall.cellAt(e.clientX, e.clientY);
+      // a finger has no hover: on a phone the free cells are marked instead
+      this.hover = this.screen === 'build' && e.pointerType === 'mouse' ? this.hall.cellAt(e.clientX, e.clientY) : null;
     });
+    this.hall.canvas.addEventListener('pointerleave', () => (this.hover = null));
     this.hall.canvas.addEventListener('click', (e) => {
       if (this.screen !== 'build') return;
       const c = this.hall.cellAt(e.clientX, e.clientY);
@@ -90,6 +115,31 @@ export class App {
     requestAnimationFrame(loop);
   }
 
+  private onKeyDown(e: KeyboardEvent): void {
+    if (document.querySelector('.modal')) return; // the note or the report is open: the game must not hear keys
+    if (e.key === 'Tab') this.tabbing = true;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement) return;
+    const press = e.key === 'Enter' || e.key === ' ';
+    if (e.repeat && e.key !== 'Backspace') {
+      if (press) e.preventDefault(); // a held key must not confirm several screens in a row
+      return;
+    }
+    const el = document.activeElement;
+    if (press && this.tabbing && el instanceof HTMLElement && el.matches('button, summary')) return;
+    if (this.keyHandler?.(e)) e.preventDefault();
+    else if (e.code === 'KeyV' && this.screen === 'shift') this.useVisor();
+  }
+
+  /** Enter presses this button (screens with one obvious way forward). */
+  private enterPresses(sel: string): void {
+    this.keyHandler = (e) => {
+      const b = e.key === 'Enter' ? (this.panel.querySelector(sel) as HTMLButtonElement | null) : null;
+      if (!b || b.disabled) return false;
+      b.click();
+      return true;
+    };
+  }
+
   // ---------------- frame ----------------
   private frame(dt: number): void {
     if (document.querySelector('.modal')) return; // tester's note/report is open: the game waits
@@ -98,6 +148,7 @@ export class App {
     this.trackPlay(dt, sh);
     const serving = this.screen === 'shift' && !!sh?.session;
     if (this.root.classList.contains('serving') !== serving) this.root.classList.toggle('serving', serving);
+    if (this.root.dataset['screen'] !== this.screen) this.root.dataset['screen'] = this.screen;
     if (sh && this.screen === 'shift') {
       sh.tick(dt * this.timeScale);
       if (sh.phase === 'over' && !sh.session && !this.showingResult) {
@@ -111,46 +162,64 @@ export class App {
       }
       const q = this.panel.querySelector('[data-queue]');
       if (q) q.textContent = String(sh.waiting.length);
+      this.renderQueue(sh);
     }
     this.renderTop();
-    if (this.st) {
-      const entries = sh && (this.screen === 'shift' || this.screen === 'reconcile') ? sh.entries : [];
-      const preview = this.screen === 'build' && this.buildSel && this.hover ? { id: this.buildSel, x: this.hover.x, y: this.hover.y, ok: canPlace(this.st.layout, this.buildSel, this.hover.x, this.hover.y).ok } : null;
-      this.hall.draw(this.st.layout, entries, {
-        build: this.screen === 'build',
-        preview,
-        showCozy: this.screen === 'build',
-        boardText: sh?.current ? sh.current.client.ticket : '— — —',
-        lampFixed: this.st.layout.some((p) => p.id === 'lamp'),
-        t: this.t,
-      });
-    }
+    const layout = this.st?.layout ?? EMPTY_HALL;
+    const entries = sh && (this.screen === 'shift' || this.screen === 'reconcile') ? sh.entries : [];
+    const sel = this.screen === 'build' ? this.buildSel : null;
+    const at = sel && this.hover ? anchorFor(sel, this.hover.x, this.hover.y) : null;
+    const preview = sel && at ? { id: sel, ...at, ok: canPlace(layout, sel, at.x, at.y).ok } : null;
+    this.hall.draw(layout, entries, {
+      build: this.screen === 'build',
+      preview,
+      showCozy: this.screen === 'build',
+      allowed: sel ? (x, y) => { const a = anchorFor(sel, x, y); return canPlace(layout, sel, a.x, a.y).ok; } : null,
+      boardText: sh?.current ? sh.current.client.ticket : '— — —',
+      lampFixed: layout.some((p) => p.id === 'lamp'),
+      t: this.t,
+    });
   }
 
   private renderTop(): void {
     const st = this.st;
+    const sh = this.shift;
+    const inShift = !!sh && this.screen === 'shift';
+    const clock = !st ? '' : inShift ? fmtClock(sh.clock) : this.screen === 'title' ? '' : this.screen === 'morning' ? '08:30' : fmtClock(dayPlan(st.day).close + (this.screen === 'reconcile' ? 0 : 30));
+    const fund = st ? st.fund + (sh && (inShift || this.screen === 'reconcile') ? sh.results.reduce((a, r) => a + r.income, 0) : 0) : 0;
+    const key = st ? [st.day, clock, halfStars(st.stars), fund].join('|') : 'none';
+    if (key === this.topKey) return; // called every frame: touch the page only when something changed
+    this.topKey = key;
+    this.noteBtn.hidden = !st;
     if (!st) {
       this.topInfo.replaceChildren(h('span.brand', {}, 'Касса'), h('span.muted', {}, 'прототип · первая неделя'));
-      this.noteBtn.hidden = true;
       return;
     }
-    const sh = this.shift;
-    const clock = sh && this.screen === 'shift' ? fmtClock(sh.clock) : this.screen === 'morning' ? '08:30' : '18:30';
     const parts: (HTMLElement | null)[] = [
       h('span.day', {}, `День ${st.day}`, h('span.date', {}, ` · ${dayLabel(st.day)}`)),
-      h('span.clock', {}, clock),
+      clock ? h('span.clock', {}, clock) : null,
       h('span.st', {}, starRow(halfStars(st.stars))),
-      h('span.fund', { title: 'Фонд отделения (с заработанным за смену)' }, fmtShort(st.fund + (sh && (this.screen === 'shift' || this.screen === 'reconcile') ? sh.results.reduce((a, r) => a + r.income, 0) : 0))),
+      h('span.fund', { title: 'Фонд отделения (с заработанным за смену)' }, fmtShort(fund)),
     ];
-    if (sh && sh.visorOn && this.screen === 'shift') parts.push(h('span.charge', { title: 'Заряд визора' }, glassesIcon(18), h('span.bar', {}, h('i', { style: `width:${sh.charge}%` }))));
-    this.topInfo.replaceChildren(...parts.filter(Boolean) as HTMLElement[]);
-    this.noteBtn.hidden = false;
+    this.topInfo.replaceChildren(...(parts.filter(Boolean) as HTMLElement[]));
+  }
+
+  private renderQueue(sh: Shift): void {
+    const list = sh.waiting.map((e) => Math.max(0, Math.ceil((e.patienceLeft / e.client.patience) * 20) * 5));
+    const key = list.join(',');
+    if (key === this.queueKey) return;
+    this.queueKey = key;
+    this.queue.replaceChildren(
+      h('span', {}, list.length ? 'В очереди:' : 'В очереди никого'),
+      ...list.map((k) => h('i', { style: `--k:${k}%;--c:${k > 50 ? 'var(--green)' : k > 20 ? 'var(--saffron)' : 'var(--red)'}` })),
+    );
   }
 
   private toast(text: string, kind: 'ok' | 'warn' | 'bad' | 'info' = 'info'): void {
     // one message once, at most two on screen: the hall must stay visible
     for (const old of Array.from(this.toasts.children)) if (old.textContent === text) old.remove();
-    while (this.toasts.children.length >= 2) this.toasts.firstElementChild?.remove();
+    const max = window.innerHeight < SHORT_SCREEN && this.root.classList.contains('serving') ? 1 : 2;
+    while (this.toasts.children.length >= max) this.toasts.firstElementChild?.remove();
     const t = h(`div.toast.${kind}` as 'div', {}, text);
     this.toasts.append(t);
     window.setTimeout(() => t.classList.add('out'), 2600);
@@ -159,6 +228,10 @@ export class App {
 
   private setPanel(...children: (HTMLElement | null)[]): void {
     this.keyHandler = null;
+    const s = this.screen === 'shift' ? this.shift?.session : null;
+    const view = [this.screen, this.st?.day ?? 0, this.shift?.phase ?? '', s?.client.id ?? '', s?.step.t ?? '', this.showingResult ?? ''].join('|');
+    if (view !== this.view) this.panelAt = performance.now(); // a redraw of the same screen keeps listening
+    this.view = view;
     clear(this.panel);
     this.panel.append(...(children.filter(Boolean) as HTMLElement[]));
     this.panel.scrollTop = 0;
@@ -186,13 +259,9 @@ export class App {
 
   private logPurchases(): void {
     const day = this.log.days[this.log.days.length - 1];
-    if (!day || !this.st) return;
-    const before = [...this.layoutAtBuild];
-    for (const p of this.st.layout) {
-      const i = before.indexOf(p.id);
-      if (i >= 0) before.splice(i, 1);
-      else day.bought.push(item(p.id).name);
-    }
+    const st = this.st;
+    if (!day || !st) return;
+    day.bought = st.layout.filter((p) => p.boughtDay === st.day).map((p) => item(p.id).name);
     this.persistLog();
   }
 
@@ -219,14 +288,23 @@ export class App {
       wipe();
       safeStorage()?.removeItem(LOG_KEY);
       this.log = emptyLog(deviceLabel());
-      this.shift = null;
       this.showTitle();
     });
+  }
+
+  /** Autosave: the finished part of the day survives a closed or reloaded tab. */
+  private saveShift(): void {
+    if (!this.st || !this.shift) return;
+    this.st.shift = this.shift.save();
+    this.st.today = this.todaysOutcomes;
+    save(this.st);
   }
 
   // ---------------- title ----------------
   showTitle(): void {
     this.screen = 'title';
+    this.shift = null;
+    this.showingResult = null;
     const saved = load();
     this.st = saved;
     const calm = h('input', { type: 'checkbox', id: 'calm' }) as HTMLInputElement;
@@ -237,7 +315,7 @@ export class App {
         {},
         h('h1', {}, 'Касса'),
         h('p.lead', {}, 'Ты — новый кассир маленького отделения в ташкентском массиве «Ялпизобод». Считай, проверяй, помогай людям — и вечером перестраивай зал на заработанное.'),
-        h('div.actions.col', {}, saved ? button(`Продолжить · день ${saved.day}`, () => this.startDay(saved), 'primary', { 'data-test': 'continue' }) : null, button('Новая игра', () => this.newGame(calm.checked, mute.checked), saved ? '' : 'primary', { 'data-test': 'new' })),
+        h('div.actions.col', {}, saved ? button(`Продолжить · день ${saved.day}`, () => this.resume(saved), 'primary', { 'data-test': 'continue' }) : null, this.newGameButton(saved, () => this.newGame(calm.checked, mute.checked))),
         this.log.clients.length || this.log.notes.length ? button('Отчёт о прохождении', () => this.showReport(), 'ghosty', { 'data-test': 'report' }) : null,
         h('label.opt', { for: 'calm' }, calm, ' Спокойный режим — очередь терпеливее, без норматива'),
         h('label.opt', { for: 'mute' }, mute, ' Без звука'),
@@ -245,6 +323,43 @@ export class App {
         h('p.fine', { 'data-test': 'build-id' }, `Сборка ${__BUILD__}`),
       ),
     );
+    this.enterPresses(saved ? '[data-test="continue"]' : '[data-test="new"]');
+  }
+
+  /** With a saved game the first tap only asks: a stray tap must not wipe someone's week. */
+  private newGameButton(saved: GameState | null, start: () => void): HTMLButtonElement {
+    let armed = !saved;
+    const b = button('Новая игра', () => {
+      if (armed) return start();
+      armed = true;
+      b.textContent = `Точно? День ${saved?.day ?? 1} сотрётся. Нажми ещё раз`;
+      b.classList.add('danger');
+      window.setTimeout(() => {
+        armed = false;
+        b.textContent = 'Новая игра';
+        b.classList.remove('danger');
+      }, 4000);
+    }, saved ? '' : 'primary', { 'data-test': 'new' });
+    return b;
+  }
+
+  /** Continue where the save stopped: in the middle of the shift, in the evening, or in the morning. */
+  private resume(st: GameState): void {
+    const midDay = st.shift?.day === st.day ? st.shift : null;
+    if (!midDay && st.closedDay !== st.day) {
+      this.startDay(st);
+      return;
+    }
+    this.st = st;
+    noteBuild(this.log, __BUILD__);
+    sfx.setMuted(st.muted);
+    this.lastKey = '';
+    if (midDay) {
+      this.todaysOutcomes = st.today ?? [];
+      this.shift = Shift.restore(st, midDay);
+      this.screen = 'shift';
+      this.toast('Продолжаем с последнего клиента', 'info');
+    } else this.goEvening();
   }
 
   private newGame(calm: boolean, muted: boolean): void {
@@ -290,25 +405,19 @@ export class App {
       );
     } else {
       if (plan.tornBundle && !this.tornBundleDone) cards.push(this.tornBundleCard());
-      const presetBtns = (Object.keys(PRESETS) as (keyof typeof PRESETS)[]).map((k) =>
+      const kinds = Object.keys(PRESETS) as (keyof typeof PRESETS)[];
+      const presetBtns = kinds.map((k) =>
         button(h('span', {}, h('b', {}, PRESETS[k].label), h('small', {}, PRESETS[k].hint)), () => {
           this.preset = k;
-          this.renderMorning();
+          presetBtns.forEach((b, i) => b.classList.toggle('on', kinds[i] === k));
         }, `choice preset${this.preset === k ? ' on' : ''}`, { 'data-test': `preset-${k}` }),
       );
       cards.push(h('div.card', {}, h('div.kicker', {}, 'Набор купюр в ящик'), h('div.choices.col', {}, ...presetBtns)));
       if (plan.ops.includes('exchange')) cards.push(h('div.card', {}, h('div.kicker', {}, 'Курсы на табло (условные)'), h('p', {}, `Доллар: покупка ${fmt(USD_BUY)} · продажа ${fmt(USD_SELL)}`)));
-      if (!plan.tornBundle || this.tornBundleDone) cards.push(h('div.actions', {}, button('Открыть двери', () => this.openDoors(), 'primary big', { 'data-test': 'open' })));
+      if (!plan.tornBundle || this.tornBundleDone) cards.push(h('div.actions.dock', {}, button('Открыть двери', () => this.openDoors(), 'primary big', { 'data-test': 'open' })));
     }
     this.setPanel(...cards);
-    this.keyHandler = (e) => {
-      if (e.key === 'Enter') {
-        const b = this.panel.querySelector('[data-test="open"]') as HTMLButtonElement | null;
-        b?.click();
-        return !!b;
-      }
-      return false;
-    };
+    this.enterPresses('[data-test="open"]');
   }
 
   private password(change: boolean): void {
@@ -349,6 +458,7 @@ export class App {
         if (this.st) this.st.xp += 15;
         this.renderMorning();
       }, 'primary', { 'data-test': 'torn-act' }));
+      res.scrollIntoView({ block: 'nearest' });
     });
   }
 
@@ -363,6 +473,7 @@ export class App {
     this.lastKey = '';
     this.ghost = null;
     this.hintText = null;
+    this.saveShift();
     sfx.ding();
   }
 
@@ -389,6 +500,9 @@ export class App {
       onKey: (fn) => {
         this.keyHandler = fn;
       },
+      onGhost: (fn) => {
+        this.setGhost = fn;
+      },
     };
   }
 
@@ -397,13 +511,15 @@ export class App {
     const st = this.st;
     if (!sh || !st) return;
     if (sh.phase === 'lunch') {
+      this.saveShift();
       this.setPanel(
         h('div.card.lunch', {}, h('div.kicker', {}, '13:00 · Обед'), h('h2', {}, 'Сохранено'), h('p', {}, 'Мавлюда-опа: «Посиди спокойно — и твоя штука подзарядится».'), sh.visorOn ? h('p', {}, 'Визор: +30 заряда.') : null, h('div.actions', {}, button('Продолжить', () => {
           sh.finishLunch();
-          save(st);
+          this.saveShift();
           this.lastKey = '';
         }, 'primary', { 'data-test': 'lunch-ok' }))),
       );
+      this.enterPresses('[data-test="lunch-ok"]');
       return;
     }
     const s = sh.session;
@@ -420,13 +536,7 @@ export class App {
         ? h('div.card.exam', {}, h('div.kicker', {}, 'Экзамен'), h('p', {}, 'Пять ситуаций недели — по одной на каждое действие. Провалить нельзя: ошибка стоит только опыта.'))
         : h('div.card.idle', {}, h('p', {}, 'В очереди: ', h('b', { 'data-queue': '1' }, String(waiting))), waiting ? h('p.muted', {}, 'Цвет кольца над человеком — его терпение.') : h('p.muted', {}, sh.doorsClosed ? 'Двери закрыты.' : 'Зал пуст — ждём клиентов.'));
       this.setPanel(info, h('div.actions', {}, next));
-      this.keyHandler = (e) => {
-        if (e.key === 'Enter') {
-          next.click();
-          return true;
-        }
-        return false;
-      };
+      this.enterPresses('[data-test="next"]');
       return;
     }
     if (s.done) {
@@ -438,14 +548,19 @@ export class App {
       'div.client',
       {},
       faceSvg(c.person.face, 54),
-      h('div.who', {}, h('div.ticket', {}, c.ticket, c.exam ? ' · экзамен' : '', ' · ', OP_LABEL[c.op]), h('div.bubble', {}, s.request())),
+      h(
+        'div.who',
+        {},
+        h('div.who-top', {}, h('span.ticket', {}, c.ticket, c.exam ? ' · экзамен' : '', ' · ', OP_LABEL[c.op]), this.makeVisorBtn(sh)),
+        h('div.bubble', {}, s.step.t === 'greet' ? s.step.line : s.request()),
+      ),
     );
     const rule = ruleFor(s);
     let ruleEl: HTMLElement | null = null;
     if (rule) {
       const seen = st.rulesSeen.filter((k) => k === rule.key).length;
       const mark = `${c.id}:${rule.key}`;
-      if (seen < 5 || this.ruleCounted.has(mark)) {
+      if (seen < (window.innerHeight < SHORT_SCREEN ? 2 : 5) || this.ruleCounted.has(mark)) {
         ruleEl = h('div.rule', {}, rule.text);
         if (!this.ruleCounted.has(mark)) {
           this.ruleCounted.add(mark);
@@ -453,19 +568,25 @@ export class App {
         }
       } else ruleEl = h('details.rule.folded', {}, h('summary', {}, '?'), rule.text);
     }
-    const visor = sh.visorOn
-      ? h(
-          'div.visor',
-          {},
-          button(h('span', {}, glassesIcon(20), ' Ойна-1 ', h('kbd', {}, 'V')), () => this.useVisor(), `small visor-btn${sh.charge < 10 ? ' off' : ''}`, { 'data-test': 'visor' }),
-          this.hintText ? h('div.hint', {}, this.hintText) : null,
-        )
-      : null;
+    this.setGhost = null;
+    this.hintEl = h('div.hint', { 'aria-live': 'polite', hidden: !this.hintText }, this.hintText ?? '');
     this.keyHandler = null;
     const widget = renderStep(s, this.panelApi(sh));
     const kh = this.keyHandler;
-    this.setPanel(header, ruleEl, widget, visor);
+    this.setPanel(header, this.hintEl, ruleEl, widget);
     this.keyHandler = kh;
+    this.panel.scrollTop = this.panel.scrollHeight; // if it does not fit, the work area matters more than the header
+  }
+
+  private makeVisorBtn(sh: Shift): HTMLButtonElement | null {
+    this.visorBtn = sh.visorOn ? button('', () => this.useVisor(), 'visor-btn', { 'data-test': 'visor', title: 'Визор «Ойна-1»: подсказка за заряд', 'aria-label': 'Подсказка визора' }) : null;
+    this.updateVisorBtn(sh);
+    return this.visorBtn;
+  }
+
+  private updateVisorBtn(sh: Shift): void {
+    this.visorBtn?.replaceChildren(glassesIcon(20), h('span', {}, `${Math.round(sh.charge)}%`), h('kbd', {}, 'V'));
+    this.visorBtn?.classList.toggle('off', sh.charge < 10);
   }
 
   private renderResult(sh: Shift, s: OpSession): void {
@@ -492,7 +613,7 @@ export class App {
     });
     this.pend = null;
     this.persistLog();
-    if (this.st) save(this.st);
+    this.saveShift();
     const card = h(
       'div.card.result',
       {},
@@ -507,13 +628,7 @@ export class App {
       this.lastKey = '';
     }, 'primary', { 'data-test': 'result-ok' });
     this.setPanel(card, h('div.actions', {}, next));
-    this.keyHandler = (e) => {
-      if (e.key === 'Enter') {
-        next.click();
-        return true;
-      }
-      return false;
-    };
+    this.enterPresses('[data-test="result-ok"]');
   }
 
   private useVisor(): void {
@@ -524,10 +639,17 @@ export class App {
       this.toast(sh.visorOn ? 'Мало заряда' : 'Визора пока нет', 'info');
       return;
     }
+    // shown in place: a redraw would lose the typed digits, the tray or the counted stack
     this.hintText = hint.text;
     this.ghost = hint.ghost ?? null;
+    if (this.hintEl) {
+      this.hintEl.textContent = hint.text;
+      this.hintEl.hidden = false;
+      this.hintEl.scrollIntoView({ block: 'nearest' });
+    }
+    this.updateVisorBtn(sh);
+    if (hint.ghost) this.setGhost?.(hint.ghost);
     if (this.pend) this.pend.hints++;
-    this.lastKey = '';
   }
 
   // ---------------- reconciliation ----------------
@@ -538,7 +660,7 @@ export class App {
     this.reconcile = null;
     this.reconStart = this.log.playSec;
     const sum = sh.drawerSummary();
-    const head = h('div.card', {}, h('div.kicker', {}, '18:00 · Сверка'), h('h2', {}, 'Касса против журнала'), h('p.muted', {}, 'Одно касание — машинка пересчитает весь ящик.'));
+    const head = h('div.card', {}, h('div.kicker', {}, `${fmtClock(sh.plan.close)} · Сверка`), h('h2', {}, 'Касса против журнала'), h('p.muted', {}, 'Одно касание — машинка пересчитает весь ящик.'));
     const out = h('div');
     const btn = button('Пересчитать всё', () => {
       btn.remove();
@@ -547,13 +669,7 @@ export class App {
       this.after(1400, () => this.showRecount(out, sum));
     }, 'primary big', { 'data-test': 'recount' });
     this.setPanel(head, h('div.actions', {}, btn), out);
-    this.keyHandler = (e) => {
-      if (e.key === 'Enter' && btn.isConnected) {
-        btn.click();
-        return true;
-      }
-      return false;
-    };
+    this.enterPresses('[data-test="recount"]');
   }
 
   private showRecount(out: HTMLElement, sum: { expected: number; actual: number; diff: number }): void {
@@ -564,7 +680,7 @@ export class App {
       sfx.fanfare();
       this.reconcile = { diff: 0, found: false };
       out.replaceChildren(table, h('div.card.ok', {}, h('h2', {}, 'Касса сошлась!'), h('p', {}, 'Премия «чистая касса».')), h('div.actions', {}, button('К итогам', () => this.goResults(), 'primary', { 'data-test': 'to-results' })));
-      this.keyHandler = (e) => (e.key === 'Enter' ? (this.goResults(), true) : false);
+      this.enterPresses('[data-test="to-results"]');
       return;
     }
     sfx.bad();
@@ -655,10 +771,10 @@ export class App {
     const rows: [string, string][] = [
       ['Обслужено', String(s.served) + (s.refused ? ` (отказов по правилу: ${s.refused})` : '')],
       ['Ушли, не дождавшись', String(s.left)],
-      ['Средняя оценка', s.meanStars.toFixed(1)],
+      ['Средняя оценка', s.meanStars.toFixed(1).replace('.', ',')],
       ['Заработано в фонд', fmtSum(s.income)],
       ['Премия', fmtSum(s.bonus) + (s.fromBonus ? ` (−${fmt(s.fromBonus)} на недостачу)` : '')],
-      ['Касса', s.cleanCash ? 'сошлась · +100 000 сум и +30 опыта' : s.shortage ? `недостача ${fmt(s.shortage)}${s.fromFund ? `, из фонда ${fmt(s.fromFund)}` : ''}` : 'излишок ушёл в банк'],
+      ['Касса', s.cleanCash ? 'сошлась · +100 000 сум и +30 опыта' : s.shortage ? `недостача ${fmt(s.shortage)}${s.fromFund ? `, из фонда ${fmt(s.fromFund)}` : ''}` : 'излишек ушёл в банк'],
       ['Опыт', `+${s.xp}`],
     ];
     const lvl = s.levelAfter > s.levelBefore ? h('p.lvl', {}, `Уровень ${s.levelAfter}!`) : null;
@@ -674,9 +790,9 @@ export class App {
         h('p.muted', {}, `Уровень ${st.level} · опыт ${st.xp}/${xpForLevel(st.level)}`),
         ...s.events.map((e) => h('p.event', {}, e)),
       ),
-      h('div.actions', {}, button('Дальше', () => this.goEvening(), 'primary', { 'data-test': 'results-ok' }), button('Отчёт', () => this.showReport(), 'ghosty', { 'data-test': 'report' })),
+      h('div.actions.dock', {}, button('Дальше', () => this.goEvening(), 'primary', { 'data-test': 'results-ok' }), button('Отчёт', () => this.showReport(), 'ghosty', { 'data-test': 'report' })),
     );
-    this.keyHandler = (e) => (e.key === 'Enter' ? (this.goEvening(), true) : false);
+    this.enterPresses('[data-test="results-ok"]');
   }
 
   private goEvening(): void {
@@ -695,6 +811,7 @@ export class App {
           h('div.actions', {}, button('В стройку', () => this.goBuild(), 'primary', { 'data-test': 'evening-ok' })),
         ),
       );
+      this.enterPresses('[data-test="evening-ok"]');
     } else this.goBuild();
   }
 
@@ -702,7 +819,6 @@ export class App {
   private goBuild(): void {
     this.screen = 'build';
     this.buildSel = null;
-    this.layoutAtBuild = (this.st?.layout ?? []).map((p) => p.id);
     this.renderBuild();
   }
 
@@ -728,7 +844,7 @@ export class App {
     this.setPanel(
       h('div.card', {}, h('div.kicker', {}, 'Стройка'), h('p', {}, 'Фонд отделения: ', h('b', {}, fmtSum(st.fund))), hint),
       list,
-      h('div.actions', {}, button(st.day >= LAST_DAY ? 'Итоги недели' : 'Завершить день', () => {
+      h('div.actions.dock', {}, button(st.day >= LAST_DAY ? 'Итоги недели' : 'Завершить день', () => {
         this.logPurchases();
         this.endEvening();
       }, 'primary', { 'data-test': 'build-done' })),
@@ -777,6 +893,7 @@ export class App {
       return;
     }
     const it = item(this.buildSel);
+    ({ x, y } = anchorFor(this.buildSel, x, y));
     const ok = canPlace(st.layout, this.buildSel, x, y);
     if (!ok.ok) {
       this.toast(ok.why ?? 'нельзя', 'warn');
@@ -830,6 +947,13 @@ export class App {
   }
 
   // ---------------- debug / autoplay (used by e2e) ----------------
+  /** The right answer for the current step: lets a test press the real buttons. */
+  debugSolution(): { step: string; action?: string; arg?: unknown; op?: string } {
+    const s = this.screen === 'shift' ? this.shift?.session : null;
+    if (!s) return { step: this.screen };
+    return { step: s.step.t, op: s.client.op, ...(s.solution() ?? {}) };
+  }
+
   debugStep(): string {
     const sh = this.shift;
     const click = (sel: string): boolean => {
@@ -876,7 +1000,7 @@ export class App {
           api.act(() => s.choose(sol.arg as number));
           break;
         case 'payout':
-          api.act(() => s.payout(splitAmount(sol.arg as number, [200000, 100000, 50000, 20000, 10000, 5000, 2000, 1000], sh.ledger.drawer) ?? splitAmount(sol.arg as number, [200000, 100000, 50000, 20000, 10000, 5000, 2000, 1000]) ?? {}));
+          api.act(() => s.payout(splitAmount(sol.arg as number, DENOMS, sh.ledger.drawer) ?? {}));
           break;
         case 'talk':
           api.act(() => s.talk(sol.arg as number));
@@ -895,6 +1019,12 @@ export class App {
     if (this.screen === 'build') return click('[data-test="build-done"]') ? 'build' : 'b';
     return this.screen;
   }
+}
+
+/** Left cell of an item placed by a tap: wide items are centred on the finger and kept inside the walls. */
+function anchorFor(id: string, x: number, y: number): { x: number; y: number } {
+  const w = item(id).w;
+  return { x: Math.max(0, Math.min(GRID_W - w, x - Math.floor((w - 1) / 2))), y };
 }
 
 function stepKey(s: OpSession): string {

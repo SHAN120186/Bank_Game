@@ -9,6 +9,8 @@ export interface HallOpts {
   build?: boolean;
   preview?: { id: string; x: number; y: number; ok: boolean } | null;
   showCozy?: boolean;
+  /** cells where the selected item may go (marked with a dot) */
+  allowed?: ((x: number, y: number) => boolean) | null;
   boardText?: string;
   lampFixed: boolean;
   t: number;
@@ -133,6 +135,17 @@ export class Hall {
         c.lineTo(this.ox + GRID_W * T, this.oy + y * T);
         c.stroke();
       }
+    }
+
+    if (o.allowed) {
+      c.fillStyle = '#1f8f5a';
+      for (let y = 0; y < GRID_H; y++)
+        for (let x = 0; x < GRID_W; x++) {
+          if (!o.allowed(x, y)) continue;
+          c.beginPath();
+          c.arc(this.ox + (x + 0.5) * T, this.oy + (y + 0.5) * T, Math.max(2, T * 0.1), 0, Math.PI * 2);
+          c.fill();
+        }
     }
 
     // items

@@ -8,7 +8,7 @@ const app = new App(root);
 
 declare global {
   interface Window {
-    __BANK__?: { step: () => string; screen: () => string; state: () => unknown; diff: () => number | null; timeScale: (k: number) => void; clock: () => number | null };
+    __BANK__?: { step: () => string; screen: () => string; state: () => unknown; diff: () => number | null; timeScale: (k: number) => void; clock: () => number | null; solution: () => unknown };
   }
 }
 
@@ -22,4 +22,5 @@ window.__BANK__ = {
     app.timeScale = k;
   },
   clock: () => (app.shift ? app.shift.clock : null),
+  solution: () => app.debugSolution(),
 };

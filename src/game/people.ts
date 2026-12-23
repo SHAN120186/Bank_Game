@@ -36,10 +36,27 @@ export function restyle(rng: Rng, f: Face): Face {
 }
 
 export type StableTrait = 'shape' | 'brows' | 'ears' | 'mole';
+export const STABLE_TRAITS: readonly StableTrait[] = ['shape', 'brows', 'ears', 'mole'];
+
+/** Loose hair or a headscarf covers the ears; only a bun leaves them open. */
+export function hidesEars(f: Face): boolean {
+  return f.female && f.hair !== 1;
+}
+
+/** Traits a player can really compare on two portraits: a hidden difference would be unfair. */
+export function comparableTraits(a: Face, b: Face): StableTrait[] {
+  const shown: Record<StableTrait, (f: Face) => boolean> = {
+    ears: (f) => !hidesEars(f),
+    shape: (f) => !f.beard, // a beard hides the jaw line
+    brows: () => true,
+    mole: () => true,
+  };
+  return STABLE_TRAITS.filter((t) => shown[t](a) && shown[t](b));
+}
 
 /** A different person who differs from f in exactly one stable trait (the impostor). */
-export function impostor(rng: Rng, f: Face): { face: Face; trait: StableTrait } {
-  const trait = rng.pick(['shape', 'brows', 'ears', 'mole'] as const);
+export function impostor(rng: Rng, f: Face, traits: readonly StableTrait[] = STABLE_TRAITS): { face: Face; trait: StableTrait } {
+  const trait = rng.pick(traits);
   const g = { ...f };
   if (trait === 'shape') g.shape = ((f.shape + 1 + rng.int(0, 1)) % 3) as Face['shape'];
   if (trait === 'brows') g.brows = ((f.brows + 1 + rng.int(0, 1)) % 3) as Face['brows'];
