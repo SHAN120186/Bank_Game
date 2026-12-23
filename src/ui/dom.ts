@@ -63,11 +63,21 @@ export function confirmButton(label: string, ask: string, run: () => void, cls =
 
 /** A touch was counted when the finger went up; the click that follows it must press nothing, wherever the page has moved by then. */
 let counted = false;
+/** The key under a finger that is still down. The next finger counts it first: two thumbs must not swap digits or press "Готово" without the last one. */
+let held: (() => void) | null = null;
 let armed = false;
 function armClickGuard(): void {
   if (armed) return;
   armed = true;
-  window.addEventListener('pointerdown', () => (counted = false), true);
+  window.addEventListener(
+    'pointerdown',
+    () => {
+      counted = false;
+      held?.();
+    },
+    true,
+  );
+  window.addEventListener('pointercancel', () => (held = null), true); // the page is being scrolled: nothing was pressed
   window.addEventListener(
     'click',
     (e) => {
@@ -83,18 +93,28 @@ function armClickGuard(): void {
 
 /** For keys pressed in a hurry: a browser makes no click when two thumbs overlap, so every finger is counted by itself. */
 export function onTap(el: HTMLElement, fn: () => void): void {
-  let touchedAt = -Infinity;
+  let done = false; // this very touch is counted already
   armClickGuard();
-  el.addEventListener('pointerup', (e) => {
-    if (e.pointerType === 'mouse') return;
-    const r = el.getBoundingClientRect();
-    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return; // the finger slid off
-    touchedAt = performance.now();
+  const count = (): void => {
+    held = null;
+    if (!el.isConnected) return;
+    done = true;
     counted = true;
     fn();
+  };
+  el.addEventListener('pointerdown', (e) => {
+    done = false;
+    if (e.pointerType !== 'mouse') held = count;
+  });
+  el.addEventListener('pointerup', (e) => {
+    if (held !== count) return; // a mouse, or the next finger has counted it
+    held = null;
+    const r = el.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return; // slid off: if it is still a tap for the browser, a click follows
+    count();
   });
   el.addEventListener('click', (e) => {
-    if (e.detail > 0 && performance.now() - touchedAt < 700) return; // the same touch again
+    if (e.detail > 0 && done) return; // the same touch again
     fn();
   });
 }

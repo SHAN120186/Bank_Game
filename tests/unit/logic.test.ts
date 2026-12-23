@@ -11,7 +11,7 @@ import { dayScore, nextStars, rateClient } from '../../src/game/rating';
 import { Rng } from '../../src/game/rng';
 import { OpSession } from '../../src/game/session';
 import { Shift } from '../../src/game/shift';
-import { load, newGame, save } from '../../src/game/state';
+import { changedElsewhere, load, newGame, save, SAVE_KEY } from '../../src/game/state';
 import type { Client } from '../../src/game/types';
 import { find, fromDrawer, memStore, playDay, playSession, solve, until } from './helpers';
 
@@ -333,6 +333,26 @@ describe('save', () => {
     raw.body = raw.body.replace('123000', '999999');
     store.setItem('bank-teller-save-v1', JSON.stringify(raw));
     expect(load(store)).toBeNull();
+  });
+
+  it('notices that the game has gone on in another tab, and nothing else', () => {
+    const store = memStore();
+    const st = newGame(5);
+    save(st, store);
+    expect(changedElsewhere(store)).toBe(false);
+    const mine = store.getItem(SAVE_KEY) as string;
+    const other = memStore();
+    save({ ...st, day: 4 }, other);
+    store.setItem(SAVE_KEY, other.getItem(SAVE_KEY) as string); // written by the other tab
+    load(memStore());
+    expect(changedElsewhere(store)).toBe(true);
+    expect(load(store)?.day).toBe(4);
+    expect(changedElsewhere(store)).toBe(false); // read: this tab knows it now
+    store.setItem(SAVE_KEY, mine);
+    expect(changedElsewhere(store)).toBe(true);
+    store.removeItem(SAVE_KEY);
+    expect(changedElsewhere(store)).toBe(false); // wiped or thrown out by the browser: there is nothing newer to go on with
+    expect(changedElsewhere(null)).toBe(false);
   });
 });
 

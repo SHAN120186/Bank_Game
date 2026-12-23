@@ -58,6 +58,8 @@ function copy<T>(v: T): T {
 }
 
 const WALK = 1.6; // cells per real second
+/** What the glasses get while the cashier eats. */
+const LUNCH_CHARGE = 30;
 /** Day 1 teaches the rings over the heads but nobody walks out, however slowly a beginner plays. */
 const FIRST_DAY_DECAY = 0.3;
 
@@ -213,8 +215,13 @@ export class Shift {
     if (this.phase !== 'lunch') return;
     this.lunchDone = true;
     this.clock = Math.max(this.clock, 14 * 60); // a long client may have eaten into the break: never turn the clock back
-    this.charge = Math.min(100, this.charge + 30);
+    this.charge += this.lunchCharge;
     this.phase = 'reception';
+  }
+
+  /** Nothing is charged above 100%. */
+  get lunchCharge(): number {
+    return Math.min(LUNCH_CHARGE, 100 - this.charge);
   }
 
   private arrive(c: Client): void {

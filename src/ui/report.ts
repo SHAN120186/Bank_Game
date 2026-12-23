@@ -6,6 +6,9 @@ export function modalOpen(): boolean {
   return !!document.querySelector('.modal');
 }
 
+/** A double tap on the button that opens or closes a dialog: its second half presses nothing. */
+const DOUBLE_TAP_MS = 400;
+
 interface ModalOpts {
   /** at the top of the screen, where the phone's keyboard does not cover it */
   high?: boolean;
@@ -18,7 +21,10 @@ function modal(o: ModalOpts, ...children: HTMLElement[]): { close: () => void } 
   const box = h('div.modal-box', { role: 'dialog', 'aria-modal': 'true', tabindex: '-1' }, ...children);
   const veil = h(`div.modal${o.high ? '.high' : ''}` as 'div', {}, box);
   const close = (): void => {
-    veil.remove();
+    // the empty veil stays for a moment: the finger that closes the dialog must not press the game under it
+    veil.className = 'modal-gone';
+    veil.replaceChildren();
+    window.setTimeout(() => veil.remove(), DOUBLE_TAP_MS);
     app?.removeAttribute('inert');
     window.removeEventListener('keydown', keys, true);
   };
@@ -33,6 +39,21 @@ function modal(o: ModalOpts, ...children: HTMLElement[]): { close: () => void } 
     // keep game hotkeys (digits, Enter, V) away from the text field
     else if (e.target instanceof HTMLTextAreaElement) e.stopPropagation();
   };
+  const openedAt = performance.now();
+  let downAt = -Infinity;
+  for (const type of ['pointerdown', 'pointerup', 'click'] as const) {
+    veil.addEventListener(
+      type,
+      (e) => {
+        if (!e.isTrusted || (type === 'click' && (e as MouseEvent).detail === 0)) return; // a script or a key
+        if (type === 'pointerdown') downAt = performance.now();
+        if (downAt - openedAt >= DOUBLE_TAP_MS) return;
+        e.stopImmediatePropagation();
+        if (type === 'click') e.preventDefault();
+      },
+      true,
+    );
+  }
   // text selected with the mouse may end outside the box: only a press that began beside it closes the dialog
   let beside = false;
   veil.addEventListener('pointerdown', (e) => (beside = e.target === veil));

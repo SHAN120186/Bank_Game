@@ -3,7 +3,7 @@ import { LAST_DAY, USD_BUY, USD_SELL } from '../../src/game/calendar';
 import { closeDay, dayMoney, lateNews, morningOutcomes, nextDay } from '../../src/game/day';
 import { causeOf, CLEAN, Evening } from '../../src/game/evening';
 import { fingerprints, Ledger, PRESETS } from '../../src/game/ledger';
-import { DENOMS, notesTotal, splitAmount } from '../../src/game/money';
+import { DENOMS, fmt, notesTotal, splitAmount } from '../../src/game/money';
 import { Rng } from '../../src/game/rng';
 import { OpSession } from '../../src/game/session';
 import { Shift } from '../../src/game/shift';
@@ -104,6 +104,30 @@ describe('the evening search', () => {
     ev.fix(ev.lines[1] as JournalLine);
     expect(ev.rest).toBe(0);
     expect(ev.expected).toBe(ledger.actual() + ev.owed); // this part comes back tomorrow
+  });
+
+  it('what is found stays found when the tab is closed in the middle of the search', () => {
+    const shift = new Shift(newGame(3), 'normal');
+    shift.ledger = ledgerWith(line(1, 'deposit', 2500000, 250000), line(2, 'withdraw', -300000, -350000));
+    const ev = new Evening(shift.ledger);
+    ev.fix(ev.lines[0] as JournalLine);
+    const again = new Evening(Shift.restore(shift.st, shift.save()).ledger);
+    expect([again.diff, again.rest, again.expected]).toEqual([ev.diff, -50000, ev.expected]);
+    again.fix(again.lines[1] as JournalLine);
+    expect(again.result()).toEqual({ diff: -2300000, found: true, rest: 0, owed: 50000 });
+  });
+
+  it('a line about dollars says that the sum was rounded', () => {
+    for (const odd of [true, false]) {
+      const c = find(2, (x) => x.data.kind === 'exchange' && (x.data.usdTotal * USD_BUY) % 1000 !== 0 === odd);
+      const s = new OpSession(c, new Ledger(PRESETS.normal.notes), 2, () => 600);
+      while (!s.done) solve(s);
+      const l = s.ledger.lines.find((x) => x.kind === 'exchange') as JournalLine;
+      const usdTotal = c.data.kind === 'exchange' ? c.data.usdTotal : 0;
+      expect(l.replay).toContain(`это ${fmt(usdTotal * USD_BUY)}`);
+      expect(l.replay.includes('с округлением')).toBe(odd);
+      expect(l.replay).toContain(`Выдали ${fmt(-l.amount)}.`);
+    }
   });
 
   it('two mistakes that cancel each other leave nothing to search', () => {
@@ -233,7 +257,18 @@ describe('money of the day', () => {
     expect(news).toHaveLength(1);
     expect(news[0]).toMatchObject({ fund: 0 });
     expect(news[0]?.text).toContain('30\u00a0000');
+    expect(news[0]?.text).not.toMatch(/фонд не пострадал/); // it has just paid 80 000
     expect(st.fund).toBe(sum.fund);
+    expect(st.history.at(-1)).toMatchObject({ diff: -2330000, rest: -80000, found: false }); // the week table shows what was left, not what was found
+  });
+
+  it('the fund is called unhurt only when nothing was left to pay', () => {
+    const st = Object.assign(newGame(8), { day: 2, fund: 3000000 });
+    const shift = new Shift(st, 'normal');
+    playDay(shift);
+    closeDay(st, shift, { diff: -30000, found: true, rest: 0, owed: 30000 }, []);
+    nextDay(st);
+    expect(morningOutcomes(st)[0]?.text).toContain('фонд не пострадал');
   });
 
   it('a beginner always has something to spend on the first evening', () => {

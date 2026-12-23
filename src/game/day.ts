@@ -86,7 +86,7 @@ export function closeDay(st: GameState, shift: Shift, rec: Reconcile, todaysOutc
   st.fund += money.income + money.bonus + money.cleanBonus - money.paid;
 
   for (const o of shift.outcomes) st.outcomes.push(o);
-  if (rec.owed > 0) st.outcomes.push({ day: st.day + 1, text: `Лишние ${fmtSum(rec.owed)} принесли: недостача закрыта, фонд не пострадал.`, fund: 0, score: 0 });
+  if (rec.owed > 0) st.outcomes.push({ day: st.day + 1, text: `Лишние ${fmtSum(rec.owed)} принесли: ${money.shortage ? 'эта часть недостачи закрыта.' : 'недостача закрыта, фонд не пострадал.'}`, fund: 0, score: 0 });
 
   const events: string[] = [];
   let examScore: number | null = null;
@@ -119,7 +119,7 @@ export function closeDay(st: GameState, shift: Shift, rec: Reconcile, todaysOutc
   delete st.shift;
   delete st.today;
   st.closedDay = st.day;
-  st.history.push({ day: st.day, served: served.length, left, score, stars: st.stars, earned: money.income, diff: rec.diff, found: rec.found });
+  st.history.push({ day: st.day, served: served.length, left, score, stars: st.stars, earned: money.income, diff: rec.diff, rest: rec.rest, found: rec.found });
 
   return {
     day: st.day,

@@ -34,6 +34,8 @@ export interface DayLog {
   left: number;
   meanStars: number;
   diff: number;
+  /** the part of it nobody explained */
+  rest?: number;
   found: boolean;
   reconSec: number;
   /** visor hints used in the evening */
@@ -84,11 +86,13 @@ export function loadLog(storage: Pick<Storage, 'getItem'> | null): PlayLog | nul
   }
 }
 
-export function saveLog(storage: Pick<Storage, 'setItem'> | null, log: PlayLog): void {
+/** false: private mode or a full storage, the report lives only in memory. */
+export function saveLog(storage: Pick<Storage, 'setItem'> | null, log: PlayLog): boolean {
   try {
     storage?.setItem(LOG_KEY, JSON.stringify(log));
+    return !!storage;
   } catch {
-    /* private mode or full storage: the report still lives in memory */
+    return false;
   }
 }
 
@@ -150,8 +154,10 @@ export function summarize(log: PlayLog): string {
   out.push(`Сборка: ${log.build || 'неизвестна'}`);
   out.push(`Устройство: ${log.device || 'неизвестно'}`);
   out.push(`Активной игры: ${mmss(log.playSec)} · где остановка: день ${log.lastDay || '—'}, ${SCREEN_LABEL[log.lastScreen] ?? log.lastScreen} · игра начата заново (раз): ${Math.max(0, log.runs - 1)}`);
-  const mean = served.length ? served.reduce((a, c) => a + c.stars, 0) / served.length : 0;
-  out.push(`Клиенты — обслужено: ${served.length}, не дождались и ушли: ${left.length}${served.length ? ` · средняя оценка ${one(mean)}★` : ''}`);
+  // whoever has left gives one star, here as in the results of the day
+  const rated = [...served, ...left];
+  const mean = rated.reduce((a, c) => a + c.stars, 0) / Math.max(1, rated.length);
+  out.push(`Клиенты — обслужено: ${served.length}, не дождались и ушли: ${left.length}${rated.length ? ` · средняя оценка ${one(mean)}★` : ''}`);
 
   // where time goes: mean real seconds per step type, slowest first
   const tot: Record<string, { sum: number; n: number }> = {};
@@ -187,7 +193,7 @@ export function summarize(log: PlayLog): string {
     out.push('');
     out.push('По дням:');
     for (const d of log.days) {
-      const cash = d.diff === 0 ? 'касса сошлась' : `${d.diff > 0 ? 'излишек' : 'недостача'} ${fmt(Math.abs(d.diff))} сум, ${d.found ? 'причина найдена' : 'причина не найдена'}`;
+      const cash = d.diff === 0 ? 'касса сошлась' : `${d.diff > 0 ? 'излишек' : 'недостача'} ${fmt(Math.abs(d.diff))} сум, ${d.found ? 'причина найдена' : d.rest && d.rest !== d.diff ? `найдено не всё: осталось ${fmt(Math.abs(d.rest))} сум` : 'причина не найдена'}`;
       const bought = !d.bought ? 'вечер ещё не закончен' : d.bought.length ? `покупки: ${d.bought.join(', ')}` : 'без покупок';
       out.push(`  День ${d.day} — обслужено: ${d.served}, ушли: ${d.left}, ${one(d.meanStars)}★, ${cash}, сверка ${mmss(d.reconSec)}${d.reconHints ? `, подсказок визора: ${d.reconHints}` : ''}, ${bought}`);
     }

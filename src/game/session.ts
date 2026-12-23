@@ -523,8 +523,10 @@ export class OpSession {
       if (d.pref !== 'none' && !this.noticed) this.say(this.prefMet ? 'ok' : 'info', this.prefMet ? 'Клиенту нравится, как собраны купюры.' : 'Просьбу о купюрах не учли.');
       this.ledger.record({ time: this.now(), ticket: this.client.ticket, name: this.client.person.name, kind: 'withdraw', label: 'Выдача со счёта', amount: -this.entered, actual: -paid, replay: replay || `Выдали ${fmt(paid)}, записано ${fmt(this.entered)}.` });
     } else {
-      const right = roundPayout(this.entered * USD_BUY);
-      this.ledger.record({ time: this.now(), ticket: this.client.ticket, name: this.client.person.name, kind: 'exchange', label: `Покупка ${this.entered}\u00a0$`, amount: -right, actual: -paid, replay: replay || `${this.entered}\u00a0$ по курсу ${fmt(USD_BUY)} — это ${fmt(right)}. Выдали ${fmt(paid)}.`, usd: this.entered, rateUsed: this.chosenRate, rateRight: USD_BUY });
+      const exact = this.entered * USD_BUY;
+      const right = roundPayout(exact);
+      const due = `${this.entered}\u00a0$ по курсу ${fmt(USD_BUY)} — это ${fmt(exact)}${right === exact ? '' : `, с округлением ${fmt(right)}`}`;
+      this.ledger.record({ time: this.now(), ticket: this.client.ticket, name: this.client.person.name, kind: 'exchange', label: `Покупка ${this.entered}\u00a0$`, amount: -right, actual: -paid, replay: replay || `${due}. Выдали ${fmt(paid)}.`, usd: this.entered, rateUsed: this.chosenRate, rateRight: USD_BUY });
     }
     this.phase++;
     this.advance();
@@ -581,7 +583,8 @@ export class OpSession {
       case 'greet':
         return { cost: 15, text: `Клиенту удобнее говорить ${SPEAKS[s.lang]}.` };
       case 'countIn':
-        return s.pocket !== null && !s.resolved ? { cost: 15, text: 'В пачку попала лишняя купюра. Машинка её отложит — верни клиенту.' } : { cost: 15, text: 'В пачке всё в порядке.' };
+        if (s.pocket !== null && !s.resolved) return { cost: 15, text: 'В пачку попала лишняя купюра. Машинка её отложит — верни клиенту.' };
+        return { cost: 15, text: d.kind === 'deposit' && d.claimed ? 'Клиент назвал больше, чем лежит в пачке. Верь машинке.' : 'В пачке всё в порядке.' };
       case 'enter':
         if (d.kind === 'deposit') return { cost: 10, text: 'Верь табло машинки.', ghost: String(notesTotal(this.received)) };
         if (d.kind === 'withdraw') return { cost: 10, text: 'Сумму назвал клиент.', ghost: String(d.amount) };
@@ -595,7 +598,7 @@ export class OpSession {
       case 'choose':
         return { cost: 20, text: 'Клиент сдаёт доллары — значит, банк их покупает.' };
       case 'payout': {
-        if (this.wrongRate) return this.wrongRate;
+        if (this.wrongRate ?? this.wrongSum) return this.wrongRate ?? this.wrongSum;
         const notes = this.suggestTray(s.target);
         return notes ? { cost: 15, text: `Положи так: ${bundlesText(notes)}.` } : null;
       }
@@ -610,6 +613,12 @@ export class OpSession {
   /** The glasses never help to pay a wrong sum: first the rate, then the notes. */
   private get wrongRate(): Hint | null {
     return this.rateChosen && this.chosenRate !== USD_BUY ? { cost: 15, text: 'Курс не тот: клиент сдаёт доллары, нужна «Покупка». Нажми «← Курс».' } : null;
+  }
+
+  /** The same for a withdrawal typed with a slip: first the sum, then the notes. */
+  private get wrongSum(): Hint | null {
+    const d = this.client.data;
+    return this.step.t === 'payout' && d.kind === 'withdraw' && this.entered !== d.amount ? { cost: 15, text: `Клиент просил ${fmtSum(d.amount)}, а набрано ${fmtSum(this.entered)}. Нажми «← Сумма».` } : null;
   }
 
   /** Notes for the tray that also suit what the client asked for. */

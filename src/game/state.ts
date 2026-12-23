@@ -40,6 +40,8 @@ export interface DayRecord {
   stars: number;
   earned: number;
   diff: number;
+  /** the part of the difference nobody explained; missing in older saves */
+  rest?: number;
   found: boolean;
 }
 
@@ -87,11 +89,16 @@ function checksum(s: string): number {
   return h;
 }
 
+/** What this tab has last read or written: anything else in the storage was put there by another tab. */
+let known: string | null = null;
+
 export function save(st: GameState, store: StorageLike | null = storage()): boolean {
   if (!store) return false;
   try {
     const body = JSON.stringify(st);
-    store.setItem(SAVE_KEY, JSON.stringify({ v: SAVE_VERSION, c: checksum(body), body }));
+    const raw = JSON.stringify({ v: SAVE_VERSION, c: checksum(body), body });
+    store.setItem(SAVE_KEY, raw);
+    known = raw;
     return true;
   } catch {
     return false;
@@ -102,6 +109,7 @@ export function load(store: StorageLike | null = storage()): GameState | null {
   if (!store) return null;
   try {
     const raw = store.getItem(SAVE_KEY);
+    known = raw;
     if (!raw) return null;
     const wrap = JSON.parse(raw) as { v: number; c: number; body: string };
     if (wrap.v !== SAVE_VERSION || checksum(wrap.body) !== wrap.c) return null;
@@ -115,7 +123,18 @@ export function load(store: StorageLike | null = storage()): GameState | null {
 export function wipe(store: StorageLike | null = storage()): void {
   try {
     store?.removeItem(SAVE_KEY);
+    known = null;
   } catch {
     /* ignore */
+  }
+}
+
+/** There is a save, and it is not the one this tab has last read or written: the game has gone on in another tab. */
+export function changedElsewhere(store: StorageLike | null = storage()): boolean {
+  try {
+    const raw = store?.getItem(SAVE_KEY) ?? null;
+    return raw !== null && raw !== known;
+  } catch {
+    return false;
   }
 }

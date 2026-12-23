@@ -4,11 +4,11 @@ import { closeDay, dayMoney, lateNews, morningOutcomes, nextDay } from '../game/
 import { CAUSE_TEXT, causeOf, type Reconcile } from '../game/evening';
 import { PRESETS } from '../game/ledger';
 import { DENOMS, fmt, fmtSum, splitAmount } from '../game/money';
-import { halfStars, xpForLevel } from '../game/rating';
+import { halfStars, xpForLevel, type ServeResult } from '../game/rating';
 import type { Feedback, OpSession } from '../game/session';
 import { fmtClock, Shift, type Outcome } from '../game/shift';
 import { emptyLog, forgetUnsaved, HIDDEN_LABEL, LOG_KEY, loadLog, noteBuild, saveLog, SCREEN_LABEL, STEP_LABEL, type PlayLog } from '../game/playlog';
-import { load, newGame, save, wipe, type GameState } from '../game/state';
+import { changedElsewhere, load, newGame, save, wipe, type GameState } from '../game/state';
 import type { PlacedItem } from '../game/types';
 import { faceSvg, glassesIcon, starRow } from './art';
 import * as sfx from './audio';
@@ -25,7 +25,7 @@ const DOUBLE_TAP_MS = 250;
 /** The same in the same place, where a slow double tap lands: nobody has read the new screen by then. */
 const SAME_PLACE_MS = 400;
 const SAME_PLACE_PX = 48;
-/** The screen that appears within this time after a tap was called by that tap. */
+/** The screen that appears within this time after a tap or a key was called by it. */
 const OWN_TAP_MS = 300;
 /** Reading time of a message: a long explanation stays longer. */
 const TOAST_MS = 2600;
@@ -67,9 +67,10 @@ export class App {
   private t = 0;
   private showingResult: string | null = null;
   private topKey = '';
-  /** when the panel was last replaced and by which tap: its second half must not land on the next screen */
+  /** when the panel was last replaced and by what (null: by itself): the second half of a double tap or key press must not land on the next screen */
   private panelAt = 0;
-  private panelTap: { x: number; y: number } | null = null;
+  private panelBy: 'tap' | 'key' | null = null;
+  private panelTap = { x: 0, y: 0 };
   private lastTap = { x: 0, y: 0, at: -Infinity };
   private view = '';
   /** rings of the waiting clients: replaces the hall on short screens while someone is at the window */
@@ -89,6 +90,10 @@ export class App {
   private reconStart = 0;
   private reconHints = 0;
   private logSavedAt = 0;
+  /** false: the browser keeps nothing, the report lives in the memory of this tab */
+  private logKept = true;
+  /** another tab may have played on while this one was out of sight */
+  private checkTabs = false;
 
   constructor(root: HTMLElement) {
     this.top = h('header.topbar');
@@ -140,6 +145,8 @@ export class App {
       const c = this.hall.cellAt(e.clientX, e.clientY);
       if (c) cellTap(`${c.x},${c.y}`);
     });
+    for (const type of ['storage', 'pageshow']) window.addEventListener(type, () => (this.checkTabs = true));
+    document.addEventListener('visibilitychange', () => (this.checkTabs = true));
     requestAnimationFrame(() => this.hall.resize());
     this.showTitle();
     let last = performance.now();
@@ -155,19 +162,22 @@ export class App {
   /** The panel shows something else now: remember which tap has done it. */
   private panelChanged(): void {
     this.panelAt = performance.now();
-    this.panelTap = this.panelAt - this.lastTap.at < OWN_TAP_MS ? this.lastTap : null;
+    const last = Math.max(this.lastTap.at, this.lastPress.at);
+    this.panelBy = this.panelAt - last >= OWN_TAP_MS ? null : last === this.lastTap.at ? 'tap' : 'key';
+    this.panelTap = this.lastTap;
   }
 
   /** Was this tap meant for the screen that has just gone? */
   private strayTap(down: { x: number; y: number; at: number }): boolean {
     const since = down.at - this.panelAt;
     if (since < 0) return true;
-    const by = this.panelTap; // null: the screen has changed by itself, any finger may be on its way to the old one
-    if (by && Math.hypot(down.x - by.x, down.y - by.y) < SAME_PLACE_PX) return since < SAME_PLACE_MS;
+    if (this.panelBy === 'key') return false; // one hand on the keys, the other on the mouse: this click is for the new screen
+    const byTap = this.panelBy === 'tap'; // otherwise the screen has changed by itself, and any finger may be on its way to the old one
+    if (byTap && Math.hypot(down.x - this.panelTap.x, down.y - this.panelTap.y) < SAME_PLACE_PX) return since < SAME_PLACE_MS;
     if (since >= DOUBLE_TAP_MS) return false;
     // at the window a quick tap in another place is a quick cashier: the first digit must not be lost.
     // Nobody hurries in the evening, and a stray tap there may end the day
-    return this.screen !== 'shift' || !by;
+    return this.screen !== 'shift' || !byTap;
   }
 
   private onKeyDown(e: KeyboardEvent): void {
@@ -179,9 +189,11 @@ export class App {
       if (press) e.preventDefault(); // a held key must not confirm several screens in a row
       return;
     }
-    // the same key pressed twice in a hurry: the second press was meant for the screen that has just gone
+    // the same key pressed twice in a hurry was meant for the screen that has just gone; so was any key if the screen has changed by itself.
+    // A digit typed into the new field is not: "1" chooses the rate, and the next "1" begins the sum. It can be seen and erased
     const now = performance.now();
-    if (e.key === this.lastPress.key && this.lastPress.at <= this.panelAt && now - this.panelAt < DOUBLE_TAP_MS) {
+    const typed = /^\d$/.test(e.key) && this.screen === 'shift' && this.shift?.session?.step.t === 'enter';
+    if (!typed && now - this.panelAt < DOUBLE_TAP_MS && (!this.panelBy || (this.panelBy === 'key' && e.key === this.lastPress.key))) {
       e.preventDefault();
       return;
     }
@@ -207,6 +219,7 @@ export class App {
   // ---------------- frame ----------------
   private frame(dt: number): void {
     if (modalOpen()) return; // tester's note/report is open: the game waits
+    if (this.checkTabs) this.followOtherTab();
     this.t += dt;
     const sh = this.shift;
     this.trackPlay(dt, sh);
@@ -254,12 +267,16 @@ export class App {
   private announceLeavers(sh: Shift): void {
     const gone = sh.results.filter((r) => r.left);
     for (const r of gone.slice(this.leftSeen)) {
-      this.log.clients.push({ day: sh.plan.day, ticket: r.ticket, op: r.op, sec: 0, steps: {}, stars: 1, reasons: [], hints: 0, slips: 0, hidden: [], noticed: false, left: true });
+      this.logLeaver(sh.plan.day, r);
       this.later.push(`Клиент ${r.ticket} не дождался и ушёл`);
       sfx.leave();
     }
     if (gone.length !== this.leftSeen) this.persistLog();
     this.leftSeen = gone.length;
+  }
+
+  private logLeaver(day: number, r: ServeResult): void {
+    this.log.clients.push({ day, ticket: r.ticket, op: r.op, sec: 0, steps: {}, stars: 1, reasons: [], hints: 0, slips: 0, hidden: [], noticed: false, left: true });
   }
 
   private renderTop(): void {
@@ -346,7 +363,22 @@ export class App {
 
   private persistLog(): void {
     this.logSavedAt = this.log.playSec;
-    saveLog(safeStorage(), this.log);
+    this.logKept = saveLog(safeStorage(), this.log);
+  }
+
+  /** The report belongs to the phone, not to a tab: take over what another tab has added to it. */
+  private syncLog(): void {
+    if (this.logKept) this.log = loadLog(safeStorage()) ?? emptyLog(deviceLabel());
+  }
+
+  /** Two tabs with one game: the one that has fallen behind must not write its old day over the newer one. */
+  private followOtherTab(): void {
+    this.checkTabs = false;
+    if (!changedElsewhere()) return;
+    const playing = this.screen !== 'title';
+    this.syncLog();
+    this.showTitle();
+    if (playing) this.toast('Игра шла дальше в другой вкладке: здесь последнее сохранение', 'info');
   }
 
   private logPurchases(): void {
@@ -386,11 +418,11 @@ export class App {
   }
 
   /** Autosave: the finished part of the day survives a closed or reloaded tab. */
-  private saveShift(): void {
-    if (!this.st || !this.shift) return;
+  private saveShift(): boolean {
+    if (!this.st || !this.shift) return false;
     this.st.shift = this.shift.save();
     this.st.today = this.todaysOutcomes;
-    save(this.st);
+    return save(this.st);
   }
 
   // ---------------- title ----------------
@@ -421,8 +453,11 @@ export class App {
           {},
           saved
             ? button(`Продолжить · день ${saved.day}`, () => {
-                settle(saved);
-                this.resume(saved);
+                const latest = load(); // the title may have been open for a long time
+                this.syncLog();
+                if (!latest) return this.showTitle();
+                settle(latest);
+                this.resume(latest);
               }, 'primary', { 'data-test': 'continue' })
             : null,
           // with a saved game the first press only asks: a stray tap must not wipe someone's week
@@ -451,16 +486,18 @@ export class App {
     if (midDay) {
       this.todaysOutcomes = st.today ?? [];
       this.shift = Shift.restore(st, midDay);
-      const gone = this.shift.results.filter((r) => r.left).map((r) => r.ticket);
+      const gone = this.shift.results.filter((r) => r.left);
       this.leftSeen = gone.length;
       this.later = [];
-      forgetUnsaved(this.log, st.day, gone);
+      forgetUnsaved(this.log, st.day, gone.map((r) => r.ticket));
+      for (const r of gone) if (!this.log.clients.some((c) => c.left && c.day === st.day && c.ticket === r.ticket)) this.logLeaver(st.day, r);
       this.screen = 'shift';
       this.toast('Продолжаем с последнего клиента', 'info');
     } else this.goEvening();
   }
 
   private newGame(settle: (st: GameState) => void): void {
+    this.syncLog();
     wipe();
     this.log.runs++;
     this.persistLog();
@@ -513,6 +550,7 @@ export class App {
     }
     this.setPanel(...cards);
     this.enterPresses('[data-test="open"]');
+    this.panelChanged(); // the same morning, but other buttons are under the finger now
   }
 
   private password(change: boolean): void {
@@ -610,9 +648,10 @@ export class App {
     const st = this.st;
     if (!sh || !st) return;
     if (sh.phase === 'lunch') {
-      this.saveShift();
+      const kept = this.saveShift();
+      const gain = sh.lunchCharge;
       this.setPanel(
-        h('div.card.lunch', {}, h('div.kicker', {}, 'Перерыв'), h('h2', {}, 'Обед'), h('p', {}, 'Мавлюда\u2011опа: «Посиди спокойно — заодно и очки подзарядятся».'), sh.visorOn ? h('p', {}, 'Визор: +30% заряда.') : null, h('p.muted', {}, 'Игра сохранена.'), h('div.actions', {}, button(enterLabel('Продолжить'), () => {
+        h('div.card.lunch', {}, h('div.kicker', {}, 'Перерыв'), h('h2', {}, 'Обед'), h('p', {}, 'Мавлюда\u2011опа: «Посиди спокойно — заодно и очки подзарядятся».'), sh.visorOn ? h('p', {}, gain ? `Визор: +${gain}% заряда.` : 'Визор заряжен полностью.') : null, h('p.muted', {}, kept ? 'Игра сохранена.' : 'Браузер не даёт сохранить игру: не закрывай вкладку.'), h('div.actions', {}, button(enterLabel('Продолжить'), () => {
           sh.finishLunch();
           this.saveShift();
           this.lastKey = '';
@@ -833,12 +872,14 @@ export class App {
         toast: (text, kind) => this.toast(text, kind),
         price: (shortage) => dayMoney(st, sh, { diff: -shortage, found: false, rest: -shortage, owed: 0 }).paid,
         onHint: () => this.reconHints++,
+        onFix: () => this.saveShift(),
         onRedraw: () => this.panelChanged(),
         onDone: (rec) => this.goResults(rec),
       }),
     );
     this.panel.scrollTop = 0;
     this.enterPresses('[data-test="to-results"]');
+    this.panelChanged(); // an impatient tap on "Машинка считает…" must not press what has come instead
   }
 
   // ---------------- results ----------------
@@ -848,7 +889,7 @@ export class App {
     if (!st || !sh || this.screen !== 'reconcile') return;
     const s = closeDay(st, sh, rec, this.todaysOutcomes);
     save(st);
-    this.log.days.push({ day: s.day, served: s.served, left: s.left, meanStars: Math.round(s.meanStars * 10) / 10, diff: rec.diff, found: rec.found, reconSec: Math.round(this.log.playSec - this.reconStart), ...(this.reconHints ? { reconHints: this.reconHints } : {}) });
+    this.log.days.push({ day: s.day, served: s.served, left: s.left, meanStars: Math.round(s.meanStars * 10) / 10, diff: rec.diff, rest: rec.rest, found: rec.found, reconSec: Math.round(this.log.playSec - this.reconStart), ...(this.reconHints ? { reconHints: this.reconHints } : {}) });
     this.persistLog();
     this.screen = 'results';
     for (const t of Array.from(this.toasts.querySelectorAll('.info'))) t.remove(); // the tips of the search are over
@@ -1052,7 +1093,7 @@ export class App {
     if (!st) return;
     this.screen = 'final';
     save(st);
-    const hist = st.history.map((d) => h('tr', {}, h('td', {}, `День ${d.day}`), h('td', {}, `${d.served} обсл.`), h('td', {}, d.left ? `ушли: ${d.left}` : '—'), h('td', {}, d.diff === 0 ? 'касса сошлась' : d.found ? 'ошибка найдена' : `разница ${fmt(d.diff)}`)));
+    const hist = st.history.map((d) => h('tr', {}, h('td', {}, `День ${d.day}`), h('td', {}, `${d.served} обсл.`), h('td', {}, d.left ? `ушли: ${d.left}` : '—'), h('td', {}, d.diff === 0 ? 'касса сошлась' : d.found ? 'ошибка найдена' : `разница ${fmt(d.rest ?? d.diff)}`)));
     const news = lateNews(st);
     this.setPanel(
       h(

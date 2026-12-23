@@ -195,6 +195,40 @@ describe('the visor', () => {
     }
   });
 
+  it('a mistyped withdrawal is not paid out with the help of the glasses either', () => {
+    const c = find(2, (x) => x.data.kind === 'withdraw' && x.data.trap === 'none' && x.data.balance >= x.data.amount + 1000000);
+    const s = start(c, 2);
+    until(s, 'enter');
+    const right = String(s.solution()?.arg);
+    s.enter(String(Number(right) + 1000000));
+    expect(s.step.t).toBe('payout');
+    expect(s.hint()?.text).toContain('← Сумма');
+    s.retypeSum();
+    s.enter(right);
+    expect(s.hint()?.text).toContain('Положи так');
+  });
+
+  it('the glasses do not call a stack fine when the client has named more than it holds', () => {
+    const c = find(4, (x) => x.data.kind === 'deposit' && !!x.data.claimed && x.data.mixedNote === null);
+    const s = start(c, 4);
+    until(s, 'countIn');
+    expect(s.hint()?.text).toContain('Верь машинке');
+    const honest = start(find(4, (x) => x.data.kind === 'deposit' && !x.data.claimed && x.data.mixedNote === null), 4);
+    until(honest, 'countIn');
+    expect(honest.hint()?.text).toContain('всё в порядке');
+  });
+
+  it('lunch charges what it promises and never above the top', () => {
+    const shift = dayTwo();
+    for (const [before, gain] of [[100, 0], [85, 15], [40, 30]] as const) {
+      shift.phase = 'lunch';
+      shift.charge = before;
+      expect(shift.lunchCharge).toBe(gain);
+      shift.finishLunch();
+      expect(shift.charge).toBe(before + gain);
+    }
+  });
+
   it('charges once per step, however often the button is pressed', () => {
     const shift = dayTwo();
     expect(shift.hintCost()).toBe(15);
@@ -308,6 +342,23 @@ describe('the report', () => {
     fresh.clients.push(entry(2, 'К-007', true));
     forgetUnsaved(fresh, 3, []);
     expect(fresh.clients).toHaveLength(1); // yesterday stays as it was
+  });
+
+  it('counts a client who has left as one star, like the results of the day', () => {
+    const log = emptyLog();
+    log.clients.push({ ...entry(4, 'К-001'), stars: 5 }, { ...entry(4, 'К-002', true), stars: 1 });
+    expect(summarize(log)).toContain('средняя оценка 3,0★');
+  });
+
+  it('tells how much of a difference was left when a part of it was found', () => {
+    const log = emptyLog();
+    const day = { served: 7, left: 0, meanStars: 4, reconSec: 40 };
+    log.days.push({ ...day, day: 1, diff: -36080000, rest: -50000, found: false }, { ...day, day: 2, diff: -50000, rest: -50000, found: false }, { ...day, day: 3, diff: -30000, rest: 0, found: true }, { ...day, day: 4, diff: -70000, found: false });
+    const said = summarize(log).split('\n').filter((l) => /^ {2}День/.test(l));
+    expect(said[0]).toContain('недостача 36\u00a0080\u00a0000 сум, найдено не всё: осталось 50\u00a0000 сум');
+    expect(said[1]).toContain('недостача 50\u00a0000 сум, причина не найдена');
+    expect(said[2]).toContain('причина найдена');
+    expect(said[3]).toContain('причина не найдена'); // a report begun before this number was kept
   });
 
   it('speaks about the player without guessing who they are', () => {

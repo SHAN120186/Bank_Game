@@ -193,7 +193,8 @@ function enter(st: Extract<Step, { t: 'enter' }>, s: OpSession, api: PanelApi): 
     });
     for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) back.addEventListener(ev, () => window.clearTimeout(timer));
   }
-  const ok = button(enterLabel('Готово'), submit, 'primary key-ok', { 'data-test': 'enter-ok' });
+  const ok = button(enterLabel('Готово'), () => {}, 'primary key-ok', { 'data-test': 'enter-ok' });
+  onTap(ok, submit);
   pad.append(ok);
   api.onGhost((g) => (ghost.textContent = formatVal(g, st.unit)));
   api.onKey((e) => {
@@ -303,7 +304,10 @@ function payout(st: Extract<Step, { t: 'payout' }>, s: OpSession, api: PanelApi)
   let by = 1; // notes per tap: 1 or 10
   const total = h('div.tray-total');
   const trayEl = h('div.tray');
-  const give = button(enterLabel('Отдать клиенту'), () => api.act(() => s.payout(tray)), 'primary', { 'data-test': 'give' });
+  const give = button(enterLabel('Отдать клиенту'), () => {}, 'primary', { 'data-test': 'give' });
+  onTap(give, () => {
+    if (!give.disabled) api.act(() => s.payout(tray));
+  });
   const cells = new Map<number, HTMLElement>();
   const refresh = (): void => {
     const t = notesTotal(tray);

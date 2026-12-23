@@ -1504,6 +1504,12 @@ svg.face.photo {
   padding: 16px;
   z-index: 50;
 }
+/* the dialog is closed, its veil still catches the second half of a double tap */
+.modal-gone {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+}
 /* writing a note: above the phone's keyboard */
 .modal.high {
   place-items: start center;

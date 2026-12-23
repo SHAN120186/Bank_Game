@@ -12,6 +12,7 @@
 const { chromium } = require('playwright');
 const { audit } = require('./audit.cjs');
 const { startAt } = require('./save.cjs');
+const { serve } = require('./serve.cjs');
 const path = require('path');
 const fs = require('fs');
 
@@ -24,7 +25,6 @@ const SEED = Number(process.env.SEED || 1);
 const START = Number(process.env.START || 1);
 const DAYS = Number(process.env.DAYS || 5);
 const GIVEUP = !!process.env.GIVEUP;
-const FILE = process.env.FILE || path.join(__dirname, '..', '..', 'dist', 'index.html');
 
 let rs = SEED * 7919 + 13;
 const rnd = () => ((rs = (rs * 1103515245 + 12345) % 2147483648) / 2147483648);
@@ -33,6 +33,7 @@ const digits = (s) => (s || '').replace(/\D/g, '');
 
 (async () => {
   fs.mkdirSync(out, { recursive: true });
+  const url = await serve();
   const browser = await chromium.launch();
   const touch = MODE === 'touch';
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1 });
@@ -47,8 +48,8 @@ const digits = (s) => (s || '').replace(/\D/g, '');
   const seen = new Set();
   page.on('console', (m) => m.type() === 'error' && errors.push('console: ' + m.text()));
   page.on('pageerror', (e) => errors.push('page error: ' + e));
-  page.on('request', (r) => { if (!/^(file|data|blob):/.test(r.url())) errors.push('external request: ' + r.url()); });
-  await page.goto('file://' + path.resolve(FILE));
+  page.on('request', (r) => { if (r.url() !== url && !/^(data|blob):/.test(r.url())) errors.push('external request: ' + r.url()); });
+  await page.goto(url);
   await page.waitForTimeout(400);
 
   const bank = (f, a) => page.evaluate(([name, arg]) => window.__BANK__[name](arg), [f, a]);
@@ -296,6 +297,7 @@ const digits = (s) => (s || '').replace(/\D/g, '');
     if (!report.includes('День 5 —') || !report.includes('Экзамен')) await fail('the report is incomplete');
     layout['report'] = await page.evaluate(audit);
     await page.screenshot({ path: path.join(out, 'final-report.png') });
+    await settle();
     await press(T('report-close'));
     if (START === 1 && !report.includes('День 1 —')) await fail('the report lost day 1');
   } else if (DAYS === 5) await fail(`the week did not finish, last screen: ${scr}`);

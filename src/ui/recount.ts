@@ -15,6 +15,8 @@ export interface RecountHost {
   /** what the branch pays for a shortage nobody explained */
   price(shortage: number): number;
   onHint(): void;
+  /** a mistake is found: it must survive a closed tab */
+  onFix(): void;
   /** the screen has changed under the finger: a double tap must not press what is there now */
   onRedraw(): void;
   onDone(rec: Reconcile): void;
@@ -68,7 +70,8 @@ export function recountView(sh: Shift, host: RecountHost): HTMLElement {
             marked.clear();
             for (const id of ev.visor()) marked.add(id);
             host.onHint();
-            host.toast('Ошибка — в одной из подсвеченных строк', 'info');
+            const wrong = ev.lines.filter((l) => marked.has(l.id) && causeOf(l)).length;
+            host.toast(wrong > 1 ? `Среди подсвеченных строк ошибок: ${wrong}` : 'Ошибка — в одной из подсвеченных строк', 'info');
             drawTop();
             drawList();
             list.querySelector('.hl')?.scrollIntoView({ block: 'nearest' });
@@ -88,6 +91,7 @@ export function recountView(sh: Shift, host: RecountHost): HTMLElement {
       h('p', {}, h('b', {}, 'Вот она! '), CAUSE_TEXT[cause], ` Разница — ${fmtSum(Math.abs(l.actual - l.amount))}.`),
       button(FIX[cause].label, () => {
         ev.fix(l);
+        host.onFix();
         host.toast(FIX[cause].done, 'ok');
         if (ev.rest === 0) sfx.fanfare();
         else sfx.chime();
@@ -116,6 +120,7 @@ export function recountView(sh: Shift, host: RecountHost): HTMLElement {
               if (open !== null && causeOf(l) && !l.fixed) sfx.chime();
               drawList();
               list.querySelector('.replay')?.scrollIntoView({ block: 'nearest' });
+              host.onRedraw(); // the lines have moved: a double tap must not close this one or open its neighbour
             },
           },
           h('span.t', {}, fmtClock(l.time)),

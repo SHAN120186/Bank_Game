@@ -157,7 +157,7 @@ async function presses(w, base) {
   await press('[data-denom="200000"]');
   eq('ten at once', await digits('.tray-total'), '2388000');
   await press('[data-test="note"]');
-  await wait(150);
+  await wait(450); // a dialog that has just opened ignores the second half of a double tap
   await w.type('[data-test="note-text"]', 'проверка 123');
   await press('[data-test="note-save"]');
   await wait(150);
