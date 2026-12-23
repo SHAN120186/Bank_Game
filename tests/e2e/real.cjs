@@ -12,7 +12,7 @@
 const { chromium } = require('playwright');
 const { audit } = require('./audit.cjs');
 const { startAt } = require('./save.cjs');
-const { serve } = require('./serve.cjs');
+const { servePage } = require('./serve.cjs');
 const path = require('path');
 const fs = require('fs');
 
@@ -33,7 +33,7 @@ const digits = (s) => (s || '').replace(/\D/g, '');
 
 (async () => {
   fs.mkdirSync(out, { recursive: true });
-  const url = await serve();
+  const url = await servePage();
   const browser = await chromium.launch();
   const touch = MODE === 'touch';
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1 });

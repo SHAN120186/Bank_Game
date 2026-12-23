@@ -5,7 +5,7 @@ const path = require('path');
 const fs = require('fs');
 
 /** FILE=path/to/build.html in the environment picks another build. */
-async function serve() {
+async function servePage() {
   const page = fs.readFileSync(path.resolve(process.env.FILE || path.join(__dirname, '..', '..', 'dist', 'index.html')));
   const srv = http.createServer((q, r) => {
     r.setHeader('content-type', 'text/html; charset=utf-8');
@@ -16,4 +16,4 @@ async function serve() {
   srv.unref(); // does not keep a finished test alive
   return `http://127.0.0.1:${srv.address().port}/`;
 }
-module.exports = { serve };
+module.exports = { servePage };

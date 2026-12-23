@@ -1,14 +1,14 @@
 // Plays the whole week in headless Chromium through the debug hooks and takes screenshots.
 // Usage: node tests/e2e/play.cjs [outDir]
 const { chromium } = require('playwright');
-const { serve } = require('./serve.cjs');
+const { servePage } = require('./serve.cjs');
 const path = require('path');
 const fs = require('fs');
 
 (async () => {
   const out = process.argv[2] || path.join(__dirname, '..', '..', 'dist', 'shots');
   fs.mkdirSync(out, { recursive: true });
-  const url = await serve();
+  const url = await servePage();
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
   const errors = [];

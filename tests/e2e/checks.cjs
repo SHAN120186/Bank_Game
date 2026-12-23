@@ -2,7 +2,7 @@
 // Usage: node tests/e2e/checks.cjs [outDir] [filter]
 const { chromium } = require('playwright');
 const { startAt } = require('./save.cjs');
-const { serve } = require('./serve.cjs');
+const { servePage } = require('./serve.cjs');
 const path = require('path');
 const fs = require('fs');
 
@@ -18,7 +18,7 @@ const eq = (what, got, want) => {
 };
 
 (async () => {
-  const URL = await serve();
+  const URL = await servePage();
   const browser = await chromium.launch();
   const PHONE = { viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true };
   const open = async (opts = {}, init) => { // init: a script for the page, the number of the day to start with, or [day, seed]
