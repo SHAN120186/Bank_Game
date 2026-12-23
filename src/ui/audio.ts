@@ -10,7 +10,7 @@ function ac(): AudioContext | null {
   if (muted) return null;
   try {
     ctx ??= new AudioContext();
-    if (ctx.state === 'suspended') void ctx.resume();
+    if (ctx.state !== 'running') void ctx.resume(); // suspended, or "interrupted" by a phone call on iOS
     return ctx;
   } catch {
     return null;

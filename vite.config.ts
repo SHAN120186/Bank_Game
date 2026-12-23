@@ -22,7 +22,8 @@ export default defineConfig({
   define: { __BUILD__: JSON.stringify(buildId()) },
   plugins: [viteSingleFile({ removeViteModuleLoader: true })],
   build: {
-    target: 'es2022',
+    // phones of 2020-2021 (iOS 14, Chrome 87) still play; newer CSS degrades to a simpler layout
+    target: ['es2020', 'safari14', 'chrome87', 'firefox78'],
     assetsInlineLimit: 100_000_000,
     cssCodeSplit: false,
     chunkSizeWarningLimit: 8000,
