@@ -88,7 +88,7 @@ export function openReport(log: PlayLog, onClear: () => void): void {
       button('Скачать файлом', () => {
         const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' })), download: 'kassa-otchet.txt' });
         a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000); // an iPhone asks first, and the file must still be there after the answer
         status.replaceChildren('Если файл не появился — нажми «Скопировать текст».');
       }, '', { 'data-test': 'report-download' }),
       button('Закрыть', () => close(), 'ghosty', { 'data-test': 'report-close' }),
