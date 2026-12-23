@@ -36,7 +36,7 @@ export function rateClient(i: RateInput): { stars: number; reasons: string[] } {
   const unhappy = i.clientNoticedError || i.offended;
   if (!unhappy) {
     s += 1;
-    reasons.push('+1 без замечаний');
+    reasons.push('+1 клиент доволен');
   }
   if (i.normActive && i.seconds <= NORM[i.op]) {
     s += 1;

@@ -151,7 +151,7 @@ export function summarize(log: PlayLog): string {
   out.push(`Устройство: ${log.device || 'неизвестно'}`);
   out.push(`Активной игры: ${mmss(log.playSec)} · где остановка: день ${log.lastDay || '—'}, ${SCREEN_LABEL[log.lastScreen] ?? log.lastScreen} · игра начата заново (раз): ${Math.max(0, log.runs - 1)}`);
   const mean = served.length ? served.reduce((a, c) => a + c.stars, 0) / served.length : 0;
-  out.push(`Клиенты: обслужено: ${served.length}, не дождались и ушли: ${left.length}${served.length ? ` · средняя оценка ${one(mean)}★` : ''}`);
+  out.push(`Клиенты — обслужено: ${served.length}, не дождались и ушли: ${left.length}${served.length ? ` · средняя оценка ${one(mean)}★` : ''}`);
 
   // where time goes: mean real seconds per step type, slowest first
   const tot: Record<string, { sum: number; n: number }> = {};
@@ -189,7 +189,7 @@ export function summarize(log: PlayLog): string {
     for (const d of log.days) {
       const cash = d.diff === 0 ? 'касса сошлась' : `${d.diff > 0 ? 'излишек' : 'недостача'} ${fmt(Math.abs(d.diff))} сум, ${d.found ? 'причина найдена' : 'причина не найдена'}`;
       const bought = !d.bought ? 'вечер ещё не закончен' : d.bought.length ? `покупки: ${d.bought.join(', ')}` : 'без покупок';
-      out.push(`  День ${d.day}: обслужено: ${d.served}, ушли: ${d.left}, ${one(d.meanStars)}★, ${cash}, сверка ${mmss(d.reconSec)}${d.reconHints ? `, подсказок визора: ${d.reconHints}` : ''}, ${bought}`);
+      out.push(`  День ${d.day} — обслужено: ${d.served}, ушли: ${d.left}, ${one(d.meanStars)}★, ${cash}, сверка ${mmss(d.reconSec)}${d.reconHints ? `, подсказок визора: ${d.reconHints}` : ''}, ${bought}`);
     }
   }
 

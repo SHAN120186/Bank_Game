@@ -42,7 +42,7 @@ const fs = require('fs');
   // the tester's report must open on the final screen and carry the whole week
   await page.click('[data-test="report"]');
   const report = await page.inputValue('[data-test="report-text"]');
-  if (!report.includes('День 5:') || !report.includes('Экзамен')) errors.push('report incomplete:\n' + report.slice(0, 400));
+  if (!report.includes('День 5 —') || !report.includes('Экзамен')) errors.push('report incomplete:\n' + report.slice(0, 400));
   await page.screenshot({ path: path.join(out, 'final-report.png') });
   await page.click('[data-test="report-close"]');
   const final = await page.evaluate(() => window.__BANK__.state());

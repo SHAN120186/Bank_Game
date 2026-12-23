@@ -99,7 +99,7 @@ export function openReport(log: PlayLog, onClear: () => void): void {
 
 export function openNote(where: string, onSave: (text: string) => void, onReport: () => void): void {
   if (modalOpen()) return;
-  const area = h('textarea.note-text', { rows: 3, maxlength: 500, placeholder: 'Например: непонятно, где в документе срок действия', 'data-test': 'note-text' }) as HTMLTextAreaElement;
+  const area = h('textarea.note-text', { rows: 3, maxlength: 500, placeholder: 'Например: не понимаю, что нажимать', 'data-test': 'note-text' }) as HTMLTextAreaElement;
   const written = (): string => area.value.trim();
   const { close } = modal(
     { high: true, mayClose: () => !written() },

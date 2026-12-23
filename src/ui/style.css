@@ -922,6 +922,11 @@ svg.face.photo {
   color: var(--teal);
   font-weight: 600;
 }
+.info.with-back {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
 .field-wrap {
   position: relative;
   display: flex;

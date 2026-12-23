@@ -55,7 +55,7 @@ const digits = (s) => (s || '').replace(/\D/g, '');
   const has = (sel) => page.evaluate((s) => { const b = document.querySelector(s); return !!b && !b.disabled; }, sel);
   const press = async (sel) => (touch ? page.tap(sel, { timeout: 4000 }) : page.click(sel, { timeout: 4000 }));
   const key = (k) => page.keyboard.press(k);
-  const settle = () => page.waitForTimeout(270); // a new screen ignores taps for a quarter of a second
+  const settle = () => page.waitForTimeout(420); // a new screen ignores a tap in the same place for 0.4 s
   const look = async (id) => {
     if (seen.has(id)) return;
     seen.add(id);
@@ -118,7 +118,7 @@ const digits = (s) => (s || '').replace(/\D/g, '');
       if (wrong) row = row === null ? Math.floor(rnd() * n) : null;
       if (row !== null) {
         await (MODE === 'keys' ? key(String(row + 1)) : press(T(`row-${row}`)));
-        if (!/не сходится/i.test(await page.textContent(T('check-ok')))) await fail('a flagged row did not change the button');
+        if (!/что-то не так/i.test(await page.textContent(T('check-ok')))) await fail('a flagged row did not change the button');
         await look(`${sol.op}-check-flag`);
       }
       return MODE === 'keys' ? key('Enter') : press(T('check-ok'));
@@ -293,11 +293,11 @@ const digits = (s) => (s || '').replace(/\D/g, '');
     await press(T('report'));
     const report = await page.inputValue(T('report-text'));
     fs.writeFileSync(path.join(out, 'report.txt'), report);
-    if (!report.includes('День 5:') || !report.includes('Экзамен')) await fail('the report is incomplete');
+    if (!report.includes('День 5 —') || !report.includes('Экзамен')) await fail('the report is incomplete');
     layout['report'] = await page.evaluate(audit);
     await page.screenshot({ path: path.join(out, 'final-report.png') });
     await press(T('report-close'));
-    if (START === 1 && !report.includes('День 1:')) await fail('the report lost day 1');
+    if (START === 1 && !report.includes('День 1 —')) await fail('the report lost day 1');
   } else if (DAYS === 5) await fail(`the week did not finish, last screen: ${scr}`);
   const st = await bank('state');
   const summary = { mode: MODE, view: `${W}x${H}`, seed: SEED, wrong: WRONG, preset: PRESET, seconds: Math.round((Date.now() - t0) / 1000), screen: scr, day: st.day, stars: Math.round(st.stars * 100) / 100, exam: st.examScore, fund: st.fund, ...stats, history: st.history.map((d) => `d${d.day}: ${d.served} served, ${d.left} left, diff ${d.diff}${d.found ? ' found' : ''}`), errors };

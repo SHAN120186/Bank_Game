@@ -44,9 +44,16 @@ const SPEAKS: Record<Lang, string> = { uz: 'по-узбекски', ru: 'по-р
 const PAY_FOR: Record<string, string> = { Электроэнергия: 'свет', Газ: 'газ', Вода: 'воду' };
 
 /** The player doubts a row that is in order: what the client says about it. */
-const FALSE_ALARM: Partial<Record<CheckRowKind, string>> = {
-  photo: 'Клиент обижен: «Но это же я!» Причёска, платок и очки — не повод для отказа.',
-  expiry: 'Клиент обижен: «Но срок ещё не вышел!» Ложная тревога.',
+function falseAlarm(row: CheckRow): string {
+  if (row.kind === 'photo') return 'Клиент обижен: «Но это же я!» Причёска, платок и очки — не повод для отказа.';
+  if (row.kind === 'expiry') return `Клиент обижен: «Документ действует до ${row.left}, срок не вышел!» Ложная тревога.`;
+  return 'Клиент обижен: «Но ведь всё совпадает!» Ложная тревога.';
+}
+/** The doubt was right: what exactly is wrong with the document. */
+const RIGHT_DOUBT: Partial<Record<CheckRowKind, string>> = {
+  photo: 'Верно: это разные люди.',
+  name: 'Верно: имена не совпадают.',
+  expiry: 'Верно: срок документа вышел.',
 };
 
 /** "30393004" -> "30 393 004", in one piece: the way it is printed on the receipt */
@@ -59,7 +66,7 @@ export class OpSession {
   readonly client: Client;
   /** the drawer this client is served from (every exam client gets a training one) */
   readonly ledger: Ledger;
-  private readonly day: number;
+  readonly day: number;
   private readonly now: () => number;
   step: Step;
   /** grows when the step must be drawn anew; a refused input does not touch it, so the typed digits stay */
@@ -184,7 +191,7 @@ export class OpSession {
       this.step = {
         t: 'enter',
         title: 'Введи сумму взноса',
-        source: d.claimed ? `Клиент: «Тут ровно ${fmtSum(d.claimed)}». Машинка: ${fmtSum(total)}` : `Машинка: ${fmtSum(total)}`,
+        source: `Машинка: ${fmtSum(total)}`, // the client's own sum stands in the bubble above
         sourceKind: 'machine',
         unit: 'sum',
         maxLen: 10,
@@ -197,6 +204,7 @@ export class OpSession {
         this.slip(`Клиент смотрит в телефон: «Пришло ${fmtSum(this.entered)}, а в машинке было ${fmtSum(actual)}!» Исправляем на месте.`);
         replay = `Машинка насчитала ${fmt(actual)}. Сначала записали ${fmt(this.entered)}, исправили при клиенте.`;
       } else if (this.entered > actual) this.hidden.push('overTyped'); // nobody complains about extra money on the card
+      else if (d.claimed) this.say('ok', `Клиент: «Правда ${fmtSum(actual)}? Значит, дома сосчитали неверно».`);
       this.ledger.record({ time: this.now(), ticket: this.client.ticket, name: this.client.person.name, kind: 'deposit', label: 'Взнос на карту', amount: Math.max(this.entered, actual), actual, replay });
       this.finish();
     }
@@ -414,7 +422,7 @@ export class OpSession {
     this.advance();
   }
 
-  /** null = "Всё совпадает"; otherwise index of the flagged row. */
+  /** null = "Всё в порядке"; otherwise index of the flagged row. */
   check(flag: number | null): void {
     const s = this.step;
     if (s.t !== 'check') return;
@@ -436,9 +444,9 @@ export class OpSession {
         this.say('warn', 'Эта строка в порядке. Проверь остальные.');
         return;
       }
-      this.offend(FALSE_ALARM[row.kind] ?? 'Клиент обижен: «Но ведь всё совпадает!» Ложная тревога.');
+      this.offend(falseAlarm(row));
     } else if (row) {
-      this.say('ok', d.kind === 'utility' ? 'Не сходится — значит, лицевой счёт набран с ошибкой. Набери его ещё раз.' : 'Верно: здесь не сходится.');
+      this.say('ok', d.kind === 'utility' ? 'Не сходится — значит, лицевой счёт набран с ошибкой. Набери его ещё раз.' : (RIGHT_DOUBT[row.kind] ?? 'Верно: здесь что-то не так.'));
       this.phase = d.kind === 'utility' ? 1 : 10;
       return this.advance();
     } else if (trap && d.kind === 'withdraw') this.hidden.push(d.trap === 'expired' ? 'expiredServed' : 'wrongPerson');
@@ -459,6 +467,17 @@ export class OpSession {
     if (this.step.t !== 'payout' || this.client.data.kind !== 'withdraw') return;
     this.phase = 2;
     this.advance();
+  }
+
+  /** Exchange: choose the rate again, for as long as the money is still in the drawer. */
+  rechooseRate(): void {
+    if (!this.rateChosen) return;
+    this.phase = 2;
+    this.advance();
+  }
+
+  get rateChosen(): boolean {
+    return this.client.data.kind === 'exchange' && (this.step.t === 'enter' || this.step.t === 'payout');
   }
 
   payout(tray: Notes): void {
@@ -566,16 +585,17 @@ export class OpSession {
       case 'enter':
         if (d.kind === 'deposit') return { cost: 10, text: 'Верь табло машинки.', ghost: String(notesTotal(this.received)) };
         if (d.kind === 'withdraw') return { cost: 10, text: 'Сумму назвал клиент.', ghost: String(d.amount) };
-        if (d.kind === 'exchange') return { cost: 10, text: 'Верь табло машинки.', ghost: String(d.usdTotal) };
+        if (d.kind === 'exchange') return this.wrongRate ?? { cost: 10, text: 'Верь табло машинки.', ghost: String(d.usdTotal) };
         if (d.kind === 'utility') return { cost: 10, text: 'Смотри в квитанцию.', ghost: this.phase === 1 ? d.account : String(d.amount) };
         return null;
       case 'check': {
         const n = s.rows.filter((r) => r.mismatch).length;
-        return { cost: 15, text: n === 0 ? 'Здесь всё сходится.' : n === 1 ? 'Одна строка не сходится. Найди её и коснись.' : 'Обе строки не сходятся. Коснись любой.' };
+        return { cost: 15, text: n === 0 ? 'Здесь всё в порядке.' : n === 1 ? 'Одна строка не в порядке. Найди её и коснись.' : 'Обе строки не в порядке. Коснись любой.' };
       }
       case 'choose':
         return { cost: 20, text: 'Клиент сдаёт доллары — значит, банк их покупает.' };
       case 'payout': {
+        if (this.wrongRate) return this.wrongRate;
         const notes = this.suggestTray(s.target);
         return notes ? { cost: 15, text: `Положи так: ${bundlesText(notes)}.` } : null;
       }
@@ -585,6 +605,11 @@ export class OpSession {
       default:
         return null;
     }
+  }
+
+  /** The glasses never help to pay a wrong sum: first the rate, then the notes. */
+  private get wrongRate(): Hint | null {
+    return this.rateChosen && this.chosenRate !== USD_BUY ? { cost: 15, text: 'Курс не тот: клиент сдаёт доллары, нужна «Покупка». Нажми «← Курс».' } : null;
   }
 
   /** Notes for the tray that also suit what the client asked for. */

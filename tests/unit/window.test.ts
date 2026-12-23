@@ -7,7 +7,7 @@ import { OpSession } from '../../src/game/session';
 import { Shift } from '../../src/game/shift';
 import { newGame } from '../../src/game/state';
 import type { Client } from '../../src/game/types';
-import { find, fromDrawer, playSession, solve, until } from './helpers';
+import { find, fromDrawer, playDay, playSession, solve, until } from './helpers';
 
 const start = (c: Client, day: number): OpSession => new OpSession(c, new Ledger(PRESETS.normal.notes), day, () => 600);
 
@@ -39,6 +39,36 @@ describe('checking a document', () => {
     expect(s.why).toHaveLength(1);
     expect(s.why[0]).toContain('это же я');
     expect(s.flawless).toBe(false);
+    // two different dates side by side: the answer says how to read them
+    const again = start(c, 1);
+    until(again, 'check');
+    again.check(2);
+    const until8 = c.data.kind === 'withdraw' ? c.data.doc.expires : '';
+    expect(again.why[0]).toContain(`действует до ${until8}`);
+  });
+
+  it('a right doubt says what is wrong with the document', () => {
+    for (const [trap, row, word] of [['face', 0, 'разные люди'], ['name', 1, 'имена'], ['expired', 2, 'срок']] as const) {
+      const day = trap === 'expired' ? 2 : trap === 'face' ? 3 : 4;
+      const s = start(find(day, (x) => x.data.kind === 'withdraw' && x.data.trap === trap), day);
+      until(s, 'check');
+      s.check(row);
+      expect(s.feedback.at(-1)).toMatchObject({ kind: 'ok' });
+      expect(s.feedback.at(-1)?.text).toContain(word);
+    }
+  });
+
+  it('money given on an expired document is named the next morning: who, until when, when', () => {
+    const shift = new Shift(newGame(3), 'normal');
+    shift.st.day = 2;
+    const day2 = new Shift(shift.st, 'normal');
+    playDay(day2, (s) => {
+      if (s.step.t !== 'check' || !s.step.rows[2]?.mismatch) return false;
+      s.check(null);
+      return true;
+    });
+    const told = day2.outcomes.map((o) => o.text).find((t) => t.includes('Проверка заметила'));
+    expect(told).toMatch(/К-00\d — документ действовал до \d\d\.\d\d\.\d{4}, а деньги выдали 24\.02\.2026/);
   });
 
   it('a wrong address sends back to the account, a right one with a doubt does not', () => {
@@ -97,6 +127,20 @@ describe('typing', () => {
 });
 
 describe('silent mistakes', () => {
+  it('a client who counted wrong at home takes the right sum back with a word, and a wrong record stays silent', () => {
+    const c = find(1, (x) => x.data.kind === 'deposit' && !!x.data.claimed);
+    const right = start(c, 1);
+    playSession(right);
+    expect(right.feedback.at(-1)).toMatchObject({ kind: 'ok' });
+    expect(right.feedback.at(-1)?.text).toContain('сосчитали неверно');
+    const wrong = start(c, 1);
+    until(wrong, 'enter');
+    wrong.enter(String(c.data.kind === 'deposit' ? c.data.claimed : 0));
+    expect(wrong.done).toBe(true);
+    expect(wrong.hidden).toEqual(['overTyped']);
+    expect(wrong.feedback.some((f) => /неверно|ошиб/i.test(f.text))).toBe(false);
+  });
+
   it('nothing said at the window betrays them', () => {
     for (let day = 1; day <= LAST_DAY; day++) {
       for (const c of generateDay(day, 21)) {
@@ -129,6 +173,28 @@ describe('the visor', () => {
     return shift;
   };
 
+  it('a wrong rate can be taken back until the money is handed over, and the glasses do not help to pay it', () => {
+    for (const at of ['enter', 'payout'] as const) {
+      const c = find(2, (x) => x.data.kind === 'exchange' && !x.strict);
+      const s = start(c, 2);
+      until(s, 'choose');
+      expect(s.rateChosen).toBe(false);
+      s.choose(1); // a slip of the finger
+      until(s, at);
+      const tip = s.hint();
+      expect(tip?.text).toContain('Курс не тот');
+      expect(tip?.ghost).toBeUndefined();
+      s.rechooseRate();
+      expect(s.step.t).toBe('choose');
+      s.choose(0);
+      until(s, at);
+      expect(s.hint()?.text).not.toContain('Курс не тот');
+      playSession(s);
+      expect(s.flawless).toBe(true);
+      expect(s.ledger.diff()).toBe(0);
+    }
+  });
+
   it('charges once per step, however often the button is pressed', () => {
     const shift = dayTwo();
     expect(shift.hintCost()).toBe(15);
@@ -159,6 +225,26 @@ describe('the visor', () => {
 });
 
 describe('the working day', () => {
+  it('the button names the one who really comes: who came first, sitting or standing', () => {
+    const shift = new Shift(newGame(7), 'normal');
+    let called = 0;
+    for (let i = 0; i < 4000 && called < 7; i++) {
+      shift.tick(0.5);
+      if (shift.session) {
+        playSession(shift.session);
+        shift.completeSession();
+      }
+      if (shift.waiting.length < 2 && shift.moreToCome) continue; // let a queue gather
+      const next = shift.next;
+      if (!next) continue;
+      expect(shift.waiting.every((e) => e.client.arriveAt >= next.client.arriveAt)).toBe(true);
+      expect(shift.callNext()).toBe(true);
+      expect(shift.current?.client.ticket).toBe(next.client.ticket);
+      called++;
+    }
+    expect(called).toBe(7);
+  });
+
   it('lunch never turns the clock back', () => {
     const shift = new Shift(Object.assign(newGame(5), { day: 2 }), 'normal');
     for (let i = 0; i < 4000 && !shift.session; i++) {

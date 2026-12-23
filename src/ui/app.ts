@@ -1,7 +1,7 @@
 import { canPlace, CATALOG, cellsOf, GRID_W, item, seesBoard, startLayout } from '../game/build';
 import { dayLabel, dayPlan, LAST_DAY, OP_LABEL, USD_BUY, USD_SELL } from '../game/calendar';
 import { closeDay, dayMoney, lateNews, morningOutcomes, nextDay } from '../game/day';
-import type { Reconcile } from '../game/evening';
+import { CAUSE_TEXT, causeOf, type Reconcile } from '../game/evening';
 import { PRESETS } from '../game/ledger';
 import { DENOMS, fmt, fmtSum, splitAmount } from '../game/money';
 import { halfStars, xpForLevel } from '../game/rating';
@@ -20,9 +20,11 @@ import { modalOpen, openNote, openReport } from './report';
 
 /** Below this height (a phone browser with its address bar) the hall gives way to the queue strip. Keep in sync with style.css. */
 const SHORT_SCREEN = 760;
-/** A second tap this soon after a new screen appeared, in the same place, was meant for the old one. */
+/** A second tap this soon after a new screen appeared was meant for the old one. */
 const DOUBLE_TAP_MS = 250;
-const DOUBLE_TAP_PX = 48;
+/** The same in the same place, where a slow double tap lands: nobody has read the new screen by then. */
+const SAME_PLACE_MS = 400;
+const SAME_PLACE_PX = 48;
 /** The screen that appears within this time after a tap was called by that tap. */
 const OWN_TAP_MS = 300;
 /** Reading time of a message: a long explanation stays longer. */
@@ -160,11 +162,12 @@ export class App {
   private strayTap(down: { x: number; y: number; at: number }): boolean {
     const since = down.at - this.panelAt;
     if (since < 0) return true;
-    if (since >= DOUBLE_TAP_MS) return false;
-    if (this.screen !== 'shift') return true; // nobody hurries in the evening, and a stray tap there may end the day
-    // at the window a quick tap in another place is a quick cashier: the first digit must not be lost
     const by = this.panelTap; // null: the screen has changed by itself, any finger may be on its way to the old one
-    return !by || Math.hypot(down.x - by.x, down.y - by.y) < DOUBLE_TAP_PX;
+    if (by && Math.hypot(down.x - by.x, down.y - by.y) < SAME_PLACE_PX) return since < SAME_PLACE_MS;
+    if (since >= DOUBLE_TAP_MS) return false;
+    // at the window a quick tap in another place is a quick cashier: the first digit must not be lost.
+    // Nobody hurries in the evening, and a stray tap there may end the day
+    return this.screen !== 'shift' || !by;
   }
 
   private onKeyDown(e: KeyboardEvent): void {
@@ -224,6 +227,8 @@ export class App {
       }
       const q = this.panel.querySelector('[data-queue]');
       if (q) q.textContent = String(sh.waiting.length);
+      const who = this.panel.querySelector('[data-next]');
+      if (who && who.textContent !== nextTicket(sh)) who.textContent = nextTicket(sh);
       this.renderQueue(sh);
     }
     if (this.later.length && !this.toasts.childElementCount) this.toast(this.later.shift() ?? '', 'warn');
@@ -239,6 +244,7 @@ export class App {
       showCozy: this.screen === 'build',
       allowed: sel && item(sel).w ? (x, y) => { const a = anchorFor(sel, x, y); return canPlace(layout, sel, a.x, a.y).ok; } : null,
       boardText: sh?.current ? sh.current.client.ticket : '— — —',
+      next: this.screen === 'shift' ? (sh?.next ?? null) : null,
       lampFixed: layout.some((p) => p.id === 'lamp'),
       t: this.t,
     });
@@ -619,7 +625,8 @@ export class App {
     if (!s) {
       const waiting = sh.waiting.length;
       const exam = sh.phase === 'exam';
-      const next = button(enterLabel(exam ? 'Следующая ситуация' : 'Следующий'), () => {
+      const label = exam ? enterLabel('Следующая ситуация') : h('span', {}, 'Следующий', h('span', { 'data-next': '1' }, nextTicket(sh)), h('kbd', {}, 'Enter'));
+      const next = button(label, () => {
         if (sh.callNext()) {
           sfx.ding();
           this.lastKey = '';
@@ -655,7 +662,7 @@ export class App {
     let fresh = false;
     if (rule) {
       const mark = `${c.id}:${rule.key}`;
-      fresh = this.ruleCounted.has(mark) || st.rulesSeen.filter((k) => k === rule.key).length < (window.innerHeight < SHORT_SCREEN ? 2 : 5);
+      fresh = rule.always || this.ruleCounted.has(mark) || st.rulesSeen.filter((k) => k === rule.key).length < (window.innerHeight < SHORT_SCREEN ? 2 : 5);
       if (fresh && !this.ruleCounted.has(mark)) {
         this.ruleCounted.add(mark);
         st.rulesSeen.push(rule.key);
@@ -845,6 +852,8 @@ export class App {
     this.persistLog();
     this.screen = 'results';
     for (const t of Array.from(this.toasts.querySelectorAll('.info'))) t.remove(); // the tips of the search are over
+    // whoever gave up the search still learns where it was
+    const missed = rec.rest ? sh.ledger.lines.filter((l) => !l.fixed && causeOf(l)).slice(0, 3) : [];
     const rows: ([string, string] | null)[] = [
       ['Обслужено', String(s.served) + (s.refused ? ` (отказов по правилу: ${s.refused})` : '')],
       ['Ушли, не дождавшись', String(s.left)],
@@ -868,6 +877,7 @@ export class App {
         ...s.events.map((e) => h('p.event', {}, e)),
         h('table', {}, ...rows.flatMap((r) => (r ? [h('tr', {}, h('td', {}, r[0]), h('td', {}, r[1]))] : []))),
         s.hallNote ? h('p.muted', {}, s.hallNote) : null,
+        ...missed.map((l) => h('p.why', {}, `Ошибка была здесь: ${l.ticket}. ${CAUSE_TEXT[causeOf(l) ?? 'extra']}`)),
         s.levelAfter > s.levelBefore ? h('p.lvl', {}, `Новый уровень: ${s.levelAfter}!`) : null,
         h('p.muted', {}, `Уровень ${st.level} · опыт ${st.xp} из ${xpForLevel(st.level)}`),
       ),
@@ -1065,10 +1075,10 @@ export class App {
 
   // ---------------- debug / autoplay (used by e2e) ----------------
   /** The right answer for the current step: lets a test press the real buttons. */
-  debugSolution(): { step: string; action?: string; arg?: unknown; op?: string } {
+  debugSolution(): { step: string; action?: string; arg?: unknown; op?: string; ticket?: string } {
     const s = this.screen === 'shift' ? this.shift?.session : null;
     if (!s) return { step: this.screen };
-    return { step: s.step.t, op: s.client.op, ...(s.solution() ?? {}) };
+    return { step: s.step.t, op: s.client.op, ticket: s.client.ticket, ...(s.solution() ?? {}) };
   }
 
   debugStep(): string {
@@ -1142,6 +1152,11 @@ export class App {
 function anchorFor(id: string, x: number, y: number): { x: number; y: number } {
   const w = item(id).w;
   return { x: Math.max(0, Math.min(GRID_W - w, x - Math.floor((w - 1) / 2))), y };
+}
+
+/** ": К-004", the client who comes when the button is pressed. */
+function nextTicket(sh: Shift): string {
+  return sh.next ? `: ${sh.next.client.ticket}` : '';
 }
 
 function sentence(s: string): string {

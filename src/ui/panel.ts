@@ -19,7 +19,7 @@ export interface PanelApi {
 }
 
 /** One-line rule shown above the widget for the first few times (memo). */
-export function ruleFor(s: OpSession): { key: string; text: string } | null {
+export function ruleFor(s: OpSession): { key: string; text: string; always?: boolean } | null {
   const st = s.step;
   const kind = s.client.data.kind;
   switch (st.t) {
@@ -28,13 +28,15 @@ export function ruleFor(s: OpSession): { key: string; text: string } | null {
     case 'countIn':
       return { key: 'machine', text: 'Верим тому, что насчитала машинка, а не тому, что сказал клиент.' };
     case 'enter':
-      if (kind === 'deposit') return { key: 'P14', text: 'Введи то, что показала машинка, даже если клиент говорит другое.' };
+      // two different sums on the screen: without the rule a beginner cannot know whom to believe
+      if (kind === 'deposit') return { key: 'P14', text: 'Введи то, что показала машинка, даже если клиент говорит другое.', always: !!s.client.data.claimed };
       if (kind === 'utility' && st.unit === 'digits') return { key: 'P8', text: 'Набери лицевой счёт — появится адрес. Он должен быть как в квитанции.' };
       if (kind === 'utility') return { key: 'bill', text: 'Введи сумму, которая указана в квитанции.' };
       if (kind === 'exchange') return { key: 'usd', text: 'Введи, сколько долларов насчитала машинка: сумы посчитаются сами.' };
       return { key: 'enter', text: 'Введи сумму, которую назвал клиент, — не больше остатка.' };
     case 'check':
-      if (kind === 'withdraw') return { key: 'P1', text: 'Сверь лицо и имя. Срок не вышел? Волосы, платок, шапка, борода и очки меняются. Форма лица, брови и родинки\u00a0— нет.' };
+      // comes back on day 2, when the first document with a date in the past is brought
+      if (kind === 'withdraw') return { key: s.day === 1 ? 'P1' : 'P1-2', text: 'Сверь лицо и имя. Срок не вышел? Волосы, платок, шапка, борода и очки меняются. Форма лица, брови и родинки\u00a0— нет.' };
       return { key: 'check', text: 'Сравни левую и правую часть каждой строки.' };
     case 'choose':
       return { key: 'P5', text: 'Клиент сдаёт доллары — банк их покупает. Нужен курс «Покупка», он меньше.' };
@@ -209,7 +211,7 @@ function enter(st: Extract<Step, { t: 'enter' }>, s: OpSession, api: PanelApi): 
     {},
     h('div.w-title', {}, st.title),
     src,
-    st.info ? h('div.info', {}, st.info) : null,
+    st.info ? h(`div.info${s.rateChosen ? '.with-back' : ''}` as 'div', {}, st.info, backToRate(s, api, 'small')) : null,
     h('div.field-wrap', {}, ghost, field, h('span.unit', {}, st.unit === 'sum' ? 'сум' : st.unit === 'usd' ? '$' : '')),
     st.preview ? preview : null,
     pad,
@@ -223,6 +225,10 @@ function formatVal(v: string, unit: 'sum' | 'usd' | 'digits'): string {
 
 /** Long words get a place for the hyphen: a narrow phone must not cut them between two random letters. «кв. 41» stays in one piece. */
 const soft = (s: string): string => s.replace(/(Электро|Ремеслен|Абрико|Грана|Родни)(?=[а-я]{4})/g, '$1\u00ad').replace('кв. ', 'кв.\u00a0');
+
+// "in order", not "the same": the date in a document and today's date are never the same
+const FINE = 'Всё в порядке';
+const DOUBT = 'Что-то не так — коснись строки.';
 
 function check(st: Extract<Step, { t: 'check' }>, s: OpSession, api: PanelApi): HTMLElement {
   let sel: number | null = null;
@@ -242,11 +248,13 @@ function check(st: Extract<Step, { t: 'check' }>, s: OpSession, api: PanelApi): 
   const pick = (i: number | null): void => {
     sel = i;
     rows.forEach((x, j) => x.classList.toggle('flag', j === sel));
-    ok.replaceChildren(enterLabel(sel === null ? 'Всё совпадает' : 'Здесь не сходится'));
+    ok.replaceChildren(enterLabel(sel === null ? FINE : 'Здесь что-то не так'));
     ok.classList.toggle('warn', sel !== null);
+    tip.textContent = sel === null ? DOUBT : 'Коснись ещё раз — отметка снимется.';
   };
   const touch = steady((i: number) => pick(sel === i ? null : i));
-  const ok = button(enterLabel('Всё совпадает'), () => {
+  const tip = h('small', {}, DOUBT);
+  const ok = button(enterLabel(FINE), () => {
     const flagged = sel;
     pick(null); // if the game asks to look again, the choice starts anew
     api.act(() => s.check(flagged));
@@ -263,7 +271,7 @@ function check(st: Extract<Step, { t: 'check' }>, s: OpSession, api: PanelApi): 
     }
     return false;
   });
-  return h('div.widget.check', {}, h('div.w-title', {}, st.title, ' ', h('small', {}, 'Не сходится — коснись строки.')), h('div.rows', {}, ...rows), h('div.actions', {}, ok));
+  return h('div.widget.check', {}, h('div.w-title', {}, st.title, ' ', tip), h('div.rows', {}, ...rows), h('div.actions', {}, ok));
 }
 
 function choose(st: Extract<Step, { t: 'choose' }>, s: OpSession, api: PanelApi): HTMLElement {
@@ -282,6 +290,11 @@ function choose(st: Extract<Step, { t: 'choose' }>, s: OpSession, api: PanelApi)
     h('div.quote', {}, st.prompt),
     h('div.cards', {}, ...st.options.map((o, i) => h('button.card-opt', { type: 'button', onclick: () => api.act(() => s.choose(i)), 'data-test': `opt-${i}` }, h('kbd', {}, String(i + 1)), h('b', {}, o.label), h('small', {}, o.sub)))),
   );
+}
+
+/** A slip of the finger on the two rate cards must not cost the evening. */
+function backToRate(s: OpSession, api: PanelApi, cls: string): HTMLElement | null {
+  return s.rateChosen ? button('← Курс', () => api.act(() => s.rechooseRate()), `ghosty ${cls}`, { 'data-test': 'rechoose', title: 'Вернуться и выбрать другой курс' }) : null;
 }
 
 function payout(st: Extract<Step, { t: 'payout' }>, s: OpSession, api: PanelApi): HTMLElement {
@@ -344,7 +357,7 @@ function payout(st: Extract<Step, { t: 'payout' }>, s: OpSession, api: PanelApi)
     for (const k of Object.keys(tray)) delete tray[Number(k)];
     refresh();
   }, 'small ghosty', { 'data-test': 'tray-clear' });
-  const retype = s.client.data.kind === 'withdraw' ? button('← Сумма', () => api.act(() => s.retypeSum()), 'ghosty side', { 'data-test': 'retype', title: 'Вернуться и исправить сумму' }) : null;
+  const retype = s.client.data.kind === 'withdraw' ? button('← Сумма', () => api.act(() => s.retypeSum()), 'ghosty side', { 'data-test': 'retype', title: 'Вернуться и исправить сумму' }) : backToRate(s, api, 'side');
   api.onKey((e) => {
     if (e.key === 'Enter') {
       give.click();

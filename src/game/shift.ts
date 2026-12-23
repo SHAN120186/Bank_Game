@@ -1,5 +1,5 @@
 import { decayAt, DOOR, QUEUE_SPOTS, seats, WINDOW_SPOT } from './build';
-import { dayPlan, type DayPlan } from './calendar';
+import { dayDate, dayPlan, fmtDate, type DayPlan } from './calendar';
 import { generateDay, generateExam } from './clients';
 import { Ledger, PRESETS, type LedgerSave } from './ledger';
 import { fmtSum, notesTotal } from './money';
@@ -148,6 +148,12 @@ export class Shift {
     return this.entries.filter((e) => e.state === 'waiting' || (e.state === 'walking' && e.tx !== DOOR[0]));
   }
 
+  /** Who comes to the window when the player presses "Следующий": the one who came first, sitting or standing. */
+  get next(): Entry | null {
+    if (this.phase === 'exam') return null;
+    return this.waiting.sort((a, b) => a.client.arriveAt - b.client.arriveAt)[0] ?? null;
+  }
+
   get doorsClosed(): boolean {
     return this.clock >= this.plan.close;
   }
@@ -288,9 +294,7 @@ export class Shift {
       this.startSession(e);
       return true;
     }
-    const q = this.entries.filter((e) => e.state === 'waiting' || (e.state === 'walking' && e.tx !== DOOR[0] + 0.01));
-    q.sort((a, b) => a.client.arriveAt - b.client.arriveAt);
-    const e = q[0];
+    const e = this.next;
     if (!e) return false;
     e.state = 'window';
     e.seat = null;
@@ -391,7 +395,7 @@ export class Shift {
         this.outcomes.push({ day: this.st.day + 1, text: `Деньги со счёта (${d.record.name}) отдали чужому человеку. Банк вернул владельцу ${fmtSum(d.amount)}.`, fund: -Math.min(d.amount, 2000000), score: -0.3 });
       }
       if (h === 'expiredServed') {
-        this.outcomes.push({ day: this.st.day + 1, text: 'Проверка заметила: деньги выдали по просроченному документу. Просят внимательнее смотреть на срок.', fund: 0, score: -0.2 });
+        this.outcomes.push({ day: this.st.day + 1, text: `Проверка заметила: ${c.ticket} — документ действовал до ${d.kind === 'withdraw' ? d.doc.expires : ''}, а деньги выдали ${fmtDate(dayDate(this.st.day))}. Просят внимательнее смотреть на срок.`, fund: 0, score: -0.2 });
       }
       if (h === 'wrongAccount' && d.kind === 'utility') {
         this.st.followUps.push({
