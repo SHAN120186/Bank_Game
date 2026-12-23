@@ -15,7 +15,10 @@
   font-family: 'Onest Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
   color: var(--ink);
   background: var(--bg);
+  color-scheme: only light; /* the colours of notes and faces are part of the game */
   -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%; /* an iPhone turned on its side must not enlarge the text */
+  text-size-adjust: 100%;
 }
 
 @supports (height: 1dvh) {
