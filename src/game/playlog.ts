@@ -178,7 +178,7 @@ export function summarize(log: PlayLog): string {
   out.push(`Ошибки, о которых клиент промолчал: ${hidden.length ? hidden.join('; ') : 'нет'}`);
   const slips = served.reduce((a, c) => a + c.slips, 0);
   const hints = served.reduce((a, c) => a + c.hints, 0);
-  out.push(`Предупреждения игры: ${slips} · подсказки визора: ${hints}`);
+  out.push(`Предупреждения игры: ${slips} · подсказки визора при клиентах: ${hints}`);
   const refused = served.filter((c) => c.refused).length;
   if (refused) out.push(`Отказов по правилу: ${refused}`);
   if (exam.length) out.push(`Экзамен: пройдено ситуаций ${exam.length}, с ошибкой ${exam.filter((c) => c.noticed || c.offended || c.hidden.length).length}`);
