@@ -206,12 +206,13 @@ function enter(st: Extract<Step, { t: 'enter' }>, s: OpSession, api: PanelApi): 
   update();
   // what the client asks for is already in the bubble above: do not say it twice
   const src = st.sourceKind === 'speech' ? null : h(`div.source.${st.sourceKind}` as 'div', {}, st.source);
+  const rate = backToRate(s, api, 'small', `← ${st.info ?? 'Курс'}`); // the chosen rate is the way back to it
   return h(
     'div.widget.enter',
     {},
     h('div.w-title', {}, st.title),
-    src,
-    st.info ? h(`div.info${s.rateChosen ? '.with-back' : ''}` as 'div', {}, st.info, backToRate(s, api, 'small')) : null,
+    rate ? h('div.source-row', {}, src ?? '', rate) : src,
+    st.info && !rate ? h('div.info', {}, st.info) : null,
     h('div.field-wrap', {}, ghost, field, h('span.unit', {}, st.unit === 'sum' ? 'сум' : st.unit === 'usd' ? '$' : '')),
     st.preview ? preview : null,
     pad,
@@ -293,8 +294,8 @@ function choose(st: Extract<Step, { t: 'choose' }>, s: OpSession, api: PanelApi)
 }
 
 /** A slip of the finger on the two rate cards must not cost the evening. */
-function backToRate(s: OpSession, api: PanelApi, cls: string): HTMLElement | null {
-  return s.rateChosen ? button('← Курс', () => api.act(() => s.rechooseRate()), `ghosty ${cls}`, { 'data-test': 'rechoose', title: 'Вернуться и выбрать другой курс' }) : null;
+function backToRate(s: OpSession, api: PanelApi, cls: string, label = '← Курс'): HTMLElement | null {
+  return s.rateChosen ? button(label, () => api.act(() => s.rechooseRate()), `ghosty ${cls}`, { 'data-test': 'rechoose', title: 'Вернуться и выбрать другой курс' }) : null;
 }
 
 function payout(st: Extract<Step, { t: 'payout' }>, s: OpSession, api: PanelApi): HTMLElement {

@@ -922,10 +922,20 @@ svg.face.photo {
   color: var(--teal);
   font-weight: 600;
 }
-.info.with-back {
+/* the number on the machine and the way back to the rate: side by side wherever the column is wide enough */
+.source-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.source-row .source {
+  flex: 1 1 140px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  font-size: 14px;
+}
+.source-row .btn {
+  flex: 0 0 auto;
 }
 .field-wrap {
   position: relative;

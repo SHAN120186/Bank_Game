@@ -106,7 +106,7 @@ export const REWARD: Record<OpKind, { income: number; xp: number }> = {
 export const OP_LABEL: Record<OpKind, string> = {
   deposit: 'Взнос',
   withdraw: 'Выдача',
-  exchange: 'Обмен $',
+  exchange: 'Обмен\u00a0$',
   utility: 'Коммунальные',
   complaint: 'Жалоба',
 };
