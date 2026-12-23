@@ -486,7 +486,7 @@ const eq = (what, got, want) => {
         await p.tap2(`.jline >> nth=${i}`);
         await p.waitForTimeout(80);
       }
-      await p.tap2(T('fix'));
+      await p.tap(T('fix')); // at once: a quick tap in another place is not the second half of a double one
       await p.waitForTimeout(100);
       const left = await rest();
       eq('one mistake is found, a part is left', left > 0 && left < all, true);

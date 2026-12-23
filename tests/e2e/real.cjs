@@ -236,6 +236,7 @@ const digits = (s) => (s || '').replace(/\D/g, '');
         }
         let found = false;
         for (const l of lines) {
+          await settle(); // nobody reads a line in less: a quicker tap counts as the second half of a double one
           await press(T(l));
           if (await has(T('fix'))) { found = true; break; }
           await look('recount-line-ok');
@@ -243,9 +244,11 @@ const digits = (s) => (s || '').replace(/\D/g, '');
         if (!found) { await fail(`difference ${diff}: nothing found in ${lines.length} lines after ${finds} finds`); break; }
         finds++;
         await look(`recount-found-${finds}`);
+        await settle();
         await press(T('fix'));
       }
       stats.recon.push(`${diff} found in ${finds}`);
+      if (!errors.length && !(await has(T('to-results')))) await fail(`difference ${diff}: ${finds} mistakes are put right and it is still there`);
       if (!(await has(T('to-results')))) { await page.waitForTimeout(700); await press(T('not-found')); await page.waitForTimeout(750); await press(T('not-found')); await settle(); continue; }
       await look('recount-all-found');
       await settle();

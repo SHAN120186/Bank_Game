@@ -75,6 +75,7 @@ export function recountView(sh: Shift, host: RecountHost): HTMLElement {
             drawTop();
             drawList();
             list.querySelector('.hl')?.scrollIntoView({ block: 'nearest' });
+            host.onRedraw(); // the button has gone, a line of the journal is in its place
           }, 'small visor-btn', { 'data-test': 'visor-lines' })
         : '',
     );

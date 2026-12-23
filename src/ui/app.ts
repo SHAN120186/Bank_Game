@@ -175,9 +175,9 @@ export class App {
     const byTap = this.panelBy === 'tap'; // otherwise the screen has changed by itself, and any finger may be on its way to the old one
     if (byTap && Math.hypot(down.x - this.panelTap.x, down.y - this.panelTap.y) < SAME_PLACE_PX) return since < SAME_PLACE_MS;
     if (since >= DOUBLE_TAP_MS) return false;
-    // at the window a quick tap in another place is a quick cashier: the first digit must not be lost.
-    // Nobody hurries in the evening, and a stray tap there may end the day
-    return this.screen !== 'shift' || !byTap;
+    // a quick tap in another place is a quick cashier: the first digit at the window or "Исправить" under a line of the journal must not be lost.
+    // Nobody hurries on the other screens, and a stray tap there may end the day
+    return !byTap || (this.screen !== 'shift' && this.screen !== 'reconcile');
   }
 
   private onKeyDown(e: KeyboardEvent): void {
