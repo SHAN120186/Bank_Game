@@ -45,6 +45,23 @@ export function openReport(log: PlayLog, onClear: () => void): void {
   const area = h('textarea.report-text', { readonly: true, rows: 12, 'data-test': 'report-text' }) as HTMLTextAreaElement;
   area.value = text;
   const status = h('p.muted', {}, 'Только игровые факты и время: имён и личных данных здесь нет. Ничего не отправляется само.');
+  // two taps instead of window.confirm: confirm() is blocked when the game runs inside a sandboxed frame
+  let armed = false;
+  const clearBtn = button('Новый игрок: стереть отчёт и сохранение', () => {
+    if (!armed) {
+      armed = true;
+      clearBtn.textContent = 'Точно стереть? Отчёт уже прислан? Нажми ещё раз';
+      clearBtn.classList.add('danger');
+      setTimeout(() => {
+        armed = false;
+        clearBtn.textContent = 'Новый игрок: стереть отчёт и сохранение';
+        clearBtn.classList.remove('danger');
+      }, 4000);
+      return;
+    }
+    close();
+    onClear();
+  }, 'ghosty', { 'data-test': 'report-clear' });
   const { close } = modal(
     h('div.kicker', {}, 'Для разработчиков'),
     h('h2', {}, 'Отчёт о прохождении'),
@@ -61,12 +78,9 @@ export function openReport(log: PlayLog, onClear: () => void): void {
         const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' })), download: 'kassa-otchet.txt' });
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        status.replaceChildren('Если файл не появился (так бывает, когда игра открыта по ссылке) — нажми «Скопировать текст».');
       }, '', { 'data-test': 'report-download' }),
-      button('Новый игрок: стереть отчёт и сохранение', () => {
-        if (!window.confirm('Стереть отчёт и сохранение на этом устройстве? Сначала пришли отчёт, если ещё не прислал.')) return;
-        close();
-        onClear();
-      }, 'ghosty', { 'data-test': 'report-clear' }),
+      clearBtn,
       button('Закрыть', () => close(), 'ghosty', { 'data-test': 'report-close' }),
     ),
   );

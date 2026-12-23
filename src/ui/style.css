@@ -60,7 +60,7 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 14px;
+  padding: calc(10px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 10px calc(14px + env(safe-area-inset-left));
   font-size: 14px;
   font-variant-numeric: tabular-nums;
   border-bottom: 1px solid var(--line);
@@ -1087,4 +1087,9 @@ svg.face.photo {
 .note-text {
   font: inherit;
   font-size: 16px;
+}
+
+.btn.danger {
+  border-color: var(--red);
+  color: var(--red);
 }
