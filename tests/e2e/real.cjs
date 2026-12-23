@@ -8,7 +8,9 @@
 //   PRESET=normal|small|large   morning set of notes
 //   SEED=1                  same week every time
 //   START=1 DAYS=5          first and last day to play (days can run side by side)
+//   GIVEUP=1                do not look for the evening difference, close the day with it
 const { chromium } = require('playwright');
+const { startAt } = require('./save.cjs');
 const path = require('path');
 const fs = require('fs');
 
@@ -20,6 +22,7 @@ const PRESET = process.env.PRESET || 'normal';
 const SEED = Number(process.env.SEED || 1);
 const START = Number(process.env.START || 1);
 const DAYS = Number(process.env.DAYS || 5);
+const GIVEUP = !!process.env.GIVEUP;
 const FILE = process.env.FILE || path.join(__dirname, '..', '..', 'dist', 'index.html');
 
 let rs = SEED * 7919 + 13;
@@ -50,8 +53,21 @@ function audit() {
   }
   for (const el of panel.querySelectorAll('button:not([disabled]):not(.tray-item)')) {
     const r = el.getBoundingClientRect();
+    if (!r.width) continue; // hidden
     if (r.width < 40 || r.height < 36) bad.push(`small target ${Math.round(r.width)}x${Math.round(r.height)}: ${name(el)}`);
   }
+  // the bar at the bottom floats over the list: what matters must not hide behind it
+  const dock = panel.querySelector('.actions.dock');
+  const floor = Math.min(vh, pr.bottom, dock ? dock.getBoundingClientRect().top : Infinity);
+  const first = dock && dock.classList.contains('ask') ? null : panel.querySelector('.cat');
+  if (first && first.getBoundingClientRect().bottom > floor + 1) bad.push('the first row of the shop hides behind the button');
+  const replay = panel.querySelector('.replay');
+  if (replay) {
+    const r = replay.getBoundingClientRect();
+    if (r.bottom > floor + 1 || r.top < pr.top - 1) bad.push(`the replay is out of sight (${Math.round(r.top)}..${Math.round(r.bottom)} of ${Math.round(floor)})`);
+  }
+  const client = panel.querySelector('.client');
+  if (client && (client.getBoundingClientRect().top < pr.top - 1 || client.getBoundingClientRect().bottom > pr.bottom + 1)) bad.push('the client is out of sight');
   const top = document.querySelector('.topbar').getBoundingClientRect();
   if (top.height > 62) bad.push(`top bar is ${Math.round(top.height)} px high`);
   return { bad: [...new Set(bad)], scroll: Math.max(0, panel.scrollHeight - panel.clientHeight), hall: Math.round(document.querySelector('.hall-wrap').getBoundingClientRect().height) };
@@ -66,17 +82,7 @@ function audit() {
     let v = s;
     Math.random = () => ((v = (v * 16807) % 2147483647) / 2147483647);
   }, SEED * 101 + 7);
-  if (START > 1) {
-    // a hand-made save of the morning of day START, in the game's own format
-    await ctx.addInitScript(([day, seed]) => {
-      const K = 'bank-teller-save-v1';
-      if (localStorage.getItem(K)) return;
-      const body = JSON.stringify({ version: 1, seed, day, stars: 3, fund: 900000, money: 0, xp: 0, level: 2, rank: 'intern', terminalFixed: day > 2, passwordChanged: true, visorFound: true, followUps: [], outcomes: [], rulesSeen: [], examScore: null, history: [], muted: true, calm: false, closedDay: day - 1 });
-      let h = 0;
-      for (let i = 0; i < body.length; i++) h = (Math.imul(h, 31) + body.charCodeAt(i)) | 0;
-      localStorage.setItem(K, JSON.stringify({ v: 1, c: h, body }));
-    }, [START, SEED * 977]);
-  }
+  if (START > 1) await startAt(ctx, START, SEED * 977);
   const page = await ctx.newPage();
   const errors = [];
   const layout = {};
@@ -135,6 +141,8 @@ function audit() {
       let v = String(sol.arg);
       if (wrong) v = sol.op === 'deposit' || sol.op === 'withdraw' ? String(Number(v) + (rnd() < 0.5 ? 50000 : -50000)) : v.slice(0, -1) + ((Number(v.slice(-1)) + 1) % 10);
       if (Number(v) <= 0) v = String(sol.arg);
+      // a refused sum stays in the field: wipe it before typing again
+      for (let left = digits(await page.textContent(T('field'))).length; left > 0; left--) await (MODE === 'keys' ? key('Backspace') : press('[data-key="⌫"]'));
       if (MODE === 'keys') await page.keyboard.type(v);
       else for (let i = 0; i < v.length; ) {
         const three = v.slice(i, i + 3) === '000' && i > 0 && (await has('[data-key="000"]'));
@@ -152,7 +160,7 @@ function audit() {
       if (wrong) row = row === null ? Math.floor(rnd() * n) : null;
       if (row !== null) {
         await (MODE === 'keys' ? key(String(row + 1)) : press(T(`row-${row}`)));
-        if (!/несовпадение/i.test(await page.textContent(T('check-ok')))) await fail('a flagged row did not change the button');
+        if (!/не сходится/i.test(await page.textContent(T('check-ok')))) await fail('a flagged row did not change the button');
         await look(`${sol.op}-check-flag`);
       }
       return MODE === 'keys' ? key('Enter') : press(T('check-ok'));
@@ -212,7 +220,17 @@ function audit() {
       if (await has(T('result-ok'))) { await look('result'); await (MODE === 'keys' ? key('Enter') : press(T('result-ok'))); stats.clients++; await settle(); continue; }
       const sol = await bank('solution');
       if (sol.step === 'shift') {
-        if (await has(T('next'))) { await look(`d${day}-next`); await bank('timeScale', 1); await (MODE === 'keys' ? key('Enter') : press(T('next'))); await settle(); idle = 0; }
+        if (await has(T('next'))) {
+          await look(`d${day}-next`);
+          await bank('timeScale', 1);
+          // the lunch break may begin at this very moment and take the button away
+          await (MODE === 'keys' ? key('Enter') : press(T('next')).catch(async (e) => {
+            if (!(await has(T('lunch-ok')))) throw e;
+            console.log(`day ${day}: the lunch break took the "next" button away`);
+          }));
+          await settle();
+          idle = 0;
+        }
         else { await bank('timeScale', 25); await page.waitForTimeout(60); if (++idle > 600) { await fail('nobody comes'); break; } }
         continue;
       }
@@ -231,19 +249,48 @@ function audit() {
       await (MODE === 'keys' ? key('Enter') : press(T('recount')));
       await page.waitForSelector(`${T('to-results')}, ${T('not-found')}`, { timeout: 5000 });
       const diff = await bank('diff');
-      const vault = await page.$$eval('.jline', (ls) => ls.filter((l) => /Подкрепление/.test(l.textContent)).length);
+      const vault = await page.$$eval('.jline', (ls) => ls.filter((l) => /Купюры из хранилища/.test(l.textContent)).length);
       stats.topUps += vault;
       if (diff === 0) { await look('recount-ok'); await settle(); await (MODE === 'keys' ? key('Enter') : press(T('to-results'))); stats.recon.push('0'); await settle(); continue; }
       await look('recount-diff');
-      const lines = await page.$$eval('.jline', (ls) => ls.map((l) => l.getAttribute('data-test')));
-      let found = false;
-      for (const l of lines) {
-        await press(T(l));
-        if (await has(T('fix'))) { found = true; await look('recount-found'); break; }
+      if (GIVEUP) {
+        await settle();
+        await press(T('not-found'));
+        await look('recount-giveup');
+        if ((await bank('screen')) !== 'reconcile') await fail('one press closed the day with a shortage');
+        await page.waitForTimeout(750);
+        await press(T('not-found'));
+        stats.recon.push(`${diff} given up`);
+        await settle();
+        continue;
       }
-      stats.recon.push(`${diff} ${found ? 'found' : 'NOT FOUND'}`);
-      if (!found) await fail(`difference ${diff}, but no journal line explains it`);
-      await press(found ? T('fix') : T('not-found'));
+      let finds = 0;
+      let lit = false;
+      for (let guard = 0; guard < 12 && !(await has(T('to-results'))); guard++) {
+        await settle();
+        let lines = await page.$$eval('.jline:not(.done)', (ls) => ls.map((l) => l.getAttribute('data-test')));
+        if (!lit && (await has(T('visor-lines')))) {
+          lit = true;
+          await press(T('visor-lines'));
+          await look('recount-visor');
+          lines = await page.$$eval('.jline.hl', (ls) => ls.map((l) => l.getAttribute('data-test'))); // one of these must be it
+        }
+        let found = false;
+        for (const l of lines) {
+          await press(T(l));
+          if (await has(T('fix'))) { found = true; break; }
+          await look('recount-line-ok');
+        }
+        if (!found) { await fail(`difference ${diff}: nothing found in ${lines.length} lines after ${finds} finds`); break; }
+        finds++;
+        await look(`recount-found-${finds}`);
+        await press(T('fix'));
+      }
+      stats.recon.push(`${diff} found in ${finds}`);
+      if (!(await has(T('to-results')))) { await page.waitForTimeout(700); await press(T('not-found')); await page.waitForTimeout(750); await press(T('not-found')); await settle(); continue; }
+      await look('recount-all-found');
+      await settle();
+      await (MODE === 'keys' ? key('Enter') : press(T('to-results')));
       await settle();
       continue;
     }
@@ -264,11 +311,15 @@ function audit() {
         const before = await bank('state');
         if (await page.evaluate((s) => document.querySelector(s)?.classList.contains('dis'), T(`cat-${id}`))) continue;
         await press(T(`cat-${id}`));
-        if (x !== undefined) { await page.waitForTimeout(60); await look(`d${day}-build-picked`); await cell(x, y); }
+        await page.waitForTimeout(60);
+        await look(`d${day}-build-picked${x === undefined ? '-lamp' : ''}`);
+        if (x === undefined) { await settle(); await press(T('buy')); }
+        else await cell(x, y);
         await page.waitForTimeout(80);
         const after = await bank('state');
         if (after.layout.length !== before.layout.length + 1 || after.fund >= before.fund) await fail(`day ${day}: buying ${id} did not work`);
         else stats.built.push(id);
+        await settle();
       }
       await look(`d${day}-build-done`);
       if (day >= DAYS && DAYS < 5) break;

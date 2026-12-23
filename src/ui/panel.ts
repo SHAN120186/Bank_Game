@@ -1,11 +1,11 @@
 import { DENOMS, fmt, notesTotal, type Notes } from '../game/money';
-import { GREETING } from '../game/people';
+import { REPLY } from '../game/people';
 import { hashSeed, Rng } from '../game/rng';
 import type { OpSession, Step } from '../game/session';
 import type { Lang } from '../game/types';
 import { faceSvg, noteEl } from './art';
 import * as sfx from './audio';
-import { button, h } from './dom';
+import { button, enterLabel, h, onTap, steady } from './dom';
 
 export interface PanelApi {
   /** run a session action, then re-render */
@@ -24,23 +24,24 @@ export function ruleFor(s: OpSession): { key: string; text: string } | null {
   const kind = s.client.data.kind;
   switch (st.t) {
     case 'greet':
-      return { key: 'greet', text: 'Ответ на языке клиента — +1★. Язык слышно по приветствию.' };
+      return { key: 'greet', text: 'Ответь на языке, на котором клиент поздоровался: +1★.' };
     case 'countIn':
-      return { key: 'machine', text: 'П14. Зачисляем то, что посчитала машинка, а не то, что сказали или написали.' };
+      return { key: 'machine', text: 'П14. Верим тому, что насчитала машинка, а не тому, что сказал клиент.' };
     case 'enter':
-      if (kind === 'deposit') return { key: 'P14', text: 'П14. В поле — сумма с табло машинки, даже если клиент говорит другое.' };
-      if (kind === 'utility' && st.unit === 'digits') return { key: 'P8', text: 'П8. Набери лицевой счёт — система покажет адрес. Платим, только если адрес совпал.' };
-      if (kind === 'exchange') return { key: 'usd', text: 'Введи сумму в долларах — калькулятор сам посчитает сумы.' };
-      return { key: 'enter', text: 'Введи сумму, которую назвал клиент. Система покажет остаток.' };
+      if (kind === 'deposit') return { key: 'P14', text: 'П14. Введи то, что показала машинка, даже если клиент говорит другое.' };
+      if (kind === 'utility' && st.unit === 'digits') return { key: 'P8', text: 'П8. Набери лицевой счёт — появится адрес. Он должен быть как в квитанции.' };
+      if (kind === 'utility') return { key: 'bill', text: 'Введи сумму, которая указана в квитанции.' };
+      if (kind === 'exchange') return { key: 'usd', text: 'Введи, сколько долларов насчитала машинка: сумы посчитаются сами.' };
+      return { key: 'enter', text: 'Введи сумму, которую назвал клиент, — не больше остатка.' };
     case 'check':
-      if (kind === 'withdraw') return { key: 'P1', text: 'П1. Документ не просрочен, лицо и ФИО совпадают — значит, это владелец. Причёска, борода, очки меняются; форма лица, брови, уши и родинки — нет.' };
-      return { key: 'check', text: 'Сравни строки. Не совпало — коснись строки. Всё сошлось — «Всё совпадает».' };
+      if (kind === 'withdraw') return { key: 'P1', text: 'П1. Сверь лицо, имя и срок. Волосы, платок, шапка, борода и очки меняются. Форма лица, брови и родинки — нет.' };
+      return { key: 'check', text: 'Сравни левую и правую часть каждой строки.' };
     case 'choose':
-      return { key: 'P5', text: 'П5. Клиент сдаёт валюту — курс покупки (меньший). Покупает — курс продажи (больший).' };
+      return { key: 'P5', text: 'П5. Клиент сдаёт доллары — банк их покупает. Нужен курс «Покупка», он меньше.' };
     case 'payout':
-      return { key: 'payout', text: 'Касание ячейки кладёт купюру на поднос. Много купюр — переключи на «по 10». Итог подноса должен совпасть с полем.' };
+      return { key: 'payout', text: 'Коснись купюры — она ляжет на поднос. Коснись на подносе — вернётся. Много — «по 10». Набери сумму справа вверху.' };
     case 'talk':
-      return { key: 'talk', text: 'Верный ответ вежлив, решает дело и говорит, что делать дальше.' };
+      return { key: 'talk', text: 'Хороший ответ вежлив и говорит, что делать дальше.' };
     default:
       return null;
   }
@@ -81,7 +82,7 @@ function greet(s: OpSession, api: PanelApi): HTMLElement {
     'div.widget',
     {},
     h('div.w-title', {}, 'Поздоровайся'),
-    h('div.choices', {}, ...langs.map((l, i) => button(h('span', {}, h('kbd', {}, String(i + 1)), GREETING[l]), () => api.act(() => s.greet(l)), 'choice', { 'data-test': `greet-${l}` }))),
+    h('div.choices', {}, ...langs.map((l, i) => button(h('span', {}, h('kbd', {}, String(i + 1)), REPLY[l]), () => api.act(() => s.greet(l)), 'choice', { 'data-test': `greet-${l}` }))),
   );
 }
 
@@ -102,14 +103,14 @@ function countIn(st: Extract<Step, { t: 'countIn' }>, s: OpSession, api: PanelAp
   const showAccept = (): void => {
     display.textContent = s.machineReading();
     stack.classList.add('gone');
-    actions.replaceChildren(button(h('span', {}, 'Принять ', h('kbd', {}, 'Enter')), () => api.act(() => s.acceptCount()), 'primary', { 'data-test': 'accept' }));
+    actions.replaceChildren(button(enterLabel('Принять'), () => api.act(() => s.acceptCount()), 'primary', { 'data-test': 'accept' }));
   };
   const showPocket = (d: number): void => {
     display.textContent = s.machineReading();
     stack.classList.add('gone');
     actions.replaceChildren();
     pocket.append(
-      h('div.pocket-card', {}, h('span.code', {}, 'СМЕШ'), noteEl(d), h('span', {}, 'Чужой номинал. Машинка отложила купюру.')),
+      h('div.pocket-card', {}, noteEl(d), h('span', {}, 'Купюра другого номинала — похоже, попала случайно.')),
       h(
         'div.choices',
         {},
@@ -174,7 +175,11 @@ function enter(st: Extract<Step, { t: 'enter' }>, s: OpSession, api: PanelApi): 
   };
   // digits on the left, a column of actions on the right: the whole step fits a phone screen
   const keys = ['1', '2', '3', '⌫', '4', '5', '6', ...(st.unit === 'digits' ? [] : ['000']), '7', '8', '9', '0'];
-  const pad = h(`div.keypad${st.unit === 'digits' ? '.short' : ''}` as 'div', {}, ...keys.map((k) => button(k, () => press(k), `key${k === '⌫' ? ' del' : k === '000' ? ' zeros' : k === '0' ? ' zero' : ''}`, { 'data-key': k, ...(k === '⌫' ? { 'aria-label': 'Стереть' } : {}) })));
+  const pad = h(`div.keypad${st.unit === 'digits' ? '.short' : ''}` as 'div', {}, ...keys.map((k) => {
+    const b = button(k, () => {}, `key${k === '⌫' ? ' del' : k === '000' ? ' zeros' : k === '0' ? ' zero' : ''}`, { 'data-key': k, ...(k === '⌫' ? { 'aria-label': 'Стереть' } : {}) });
+    onTap(b, () => press(k));
+    return b;
+  }));
   const back = pad.querySelector('[data-key="⌫"]');
   if (back) {
     let timer = 0;
@@ -186,14 +191,14 @@ function enter(st: Extract<Step, { t: 'enter' }>, s: OpSession, api: PanelApi): 
     });
     for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) back.addEventListener(ev, () => window.clearTimeout(timer));
   }
-  const ok = button(h('span', {}, 'Готово', h('kbd', {}, 'Enter')), submit, 'primary key-ok', { 'data-test': 'enter-ok' });
+  const ok = button(enterLabel('Готово'), submit, 'primary key-ok', { 'data-test': 'enter-ok' });
   pad.append(ok);
   api.onGhost((g) => (ghost.textContent = formatVal(g, st.unit)));
   api.onKey((e) => {
     if (/^\d$/.test(e.key)) press(e.key);
     else if (e.key === 'Backspace') press('⌫');
     else if (e.key === 'Enter') submit();
-    else return false;
+    else return e.key === ' '; // Space must not press the key that was clicked last
     return true;
   });
   update();
@@ -224,19 +229,25 @@ function check(st: Extract<Step, { t: 'check' }>, s: OpSession, api: PanelApi): 
     const row = h(
       'button.check-row',
       { type: 'button', 'data-test': `row-${i}` },
-      h('span.row-label', {}, r.label),
+      h('span.row-label', {}, h('kbd', {}, String(i + 1)), r.label),
       h('span.cell', {}, h('small', {}, r.leftFace ? 'документ' : s.client.data.kind === 'complaint' ? 'квитанция' : s.client.data.kind === 'utility' ? 'квитанция' : 'документ'), left),
       h('span.cell', {}, h('small', {}, r.rightFace ? 'у окна' : s.client.data.kind === 'complaint' ? 'журнал' : 'система'), right),
     );
-    row.addEventListener('click', () => {
-      sel = sel === i ? null : i;
-      rows.forEach((x, j) => x.classList.toggle('flag', j === sel));
-      ok.textContent = sel === null ? 'Всё совпадает' : 'Здесь несовпадение';
-      ok.classList.toggle('warn', sel !== null);
-    });
+    row.addEventListener('click', () => touch(i));
     return row;
   });
-  const ok = button('Всё совпадает', () => api.act(() => s.check(sel)), 'primary', { 'data-test': 'check-ok' });
+  const pick = (i: number | null): void => {
+    sel = i;
+    rows.forEach((x, j) => x.classList.toggle('flag', j === sel));
+    ok.replaceChildren(enterLabel(sel === null ? 'Всё совпадает' : 'Здесь не сходится'));
+    ok.classList.toggle('warn', sel !== null);
+  };
+  const touch = steady((i: number) => pick(sel === i ? null : i));
+  const ok = button(enterLabel('Всё совпадает'), () => {
+    const flagged = sel;
+    pick(null); // if the game asks to look again, the choice starts anew
+    api.act(() => s.check(flagged));
+  }, 'primary', { 'data-test': 'check-ok' });
   api.onKey((e) => {
     if (e.key === 'Enter') {
       ok.click();
@@ -249,7 +260,7 @@ function check(st: Extract<Step, { t: 'check' }>, s: OpSession, api: PanelApi): 
     }
     return false;
   });
-  return h('div.widget.check', {}, h('div.w-title', {}, st.title), h('div.rows', {}, ...rows), h('div.actions', {}, ok));
+  return h('div.widget.check', {}, h('div.w-title', {}, st.title, ' ', h('small', {}, 'Не сходится — коснись строки.')), h('div.rows', {}, ...rows), h('div.actions', {}, ok));
 }
 
 function choose(st: Extract<Step, { t: 'choose' }>, s: OpSession, api: PanelApi): HTMLElement {
@@ -275,7 +286,7 @@ function payout(st: Extract<Step, { t: 'payout' }>, s: OpSession, api: PanelApi)
   let by = 1; // notes per tap: 1 or 10
   const total = h('div.tray-total');
   const trayEl = h('div.tray');
-  const give = button(h('span', {}, 'Отдать клиенту ', h('kbd', {}, 'Enter')), () => api.act(() => s.payout(tray)), 'primary', { 'data-test': 'give' });
+  const give = button(enterLabel('Отдать клиенту'), () => api.act(() => s.payout(tray)), 'primary', { 'data-test': 'give' });
   const cells = new Map<number, HTMLElement>();
   const refresh = (): void => {
     const t = notesTotal(tray);
@@ -287,7 +298,7 @@ function payout(st: Extract<Step, { t: 'payout' }>, s: OpSession, api: PanelApi)
       ...Object.entries(tray)
         .filter(([, c]) => (c ?? 0) > 0)
         .sort((a, b) => Number(b[0]) - Number(a[0]))
-        .map(([d, c]) => h('button.tray-item', { type: 'button', onclick: () => add(Number(d), -by), title: 'убрать с подноса', 'data-tray': d }, noteEl(Number(d), false, 'mini'), h('b', {}, `× ${c}`))),
+        .map(([d, c]) => h('button.tray-item', { type: 'button', onclick: () => add(Number(d), -by), title: 'Убрать с подноса', 'data-tray': d }, noteEl(Number(d), false, 'mini'), h('b', {}, `× ${c}`))),
     );
     for (const [d, el] of cells) {
       const left = (api.stock[d] ?? 0) - (tray[d] ?? 0);
@@ -309,7 +320,7 @@ function payout(st: Extract<Step, { t: 'payout' }>, s: OpSession, api: PanelApi)
     const cell = h('button.cell-note', { type: 'button', 'data-denom': String(d) }, noteEl(d, false, 'mini'), h('span.stock', {}, '0'));
     let touch = false;
     cell.addEventListener('pointerdown', (e) => (touch = e.pointerType !== 'mouse'));
-    cell.addEventListener('click', () => add(d, by));
+    onTap(cell, () => add(d, by));
     cell.addEventListener('contextmenu', (e) => {
       e.preventDefault(); // right button: +10 (a long press on a phone does nothing)
       if (!touch) add(d, 10);

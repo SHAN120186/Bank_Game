@@ -4,72 +4,74 @@
 <meta charset="utf-8">
 <title>Лист наблюдателя — плейтест «Касса»</title>
 <style>
-  @page { size: A4; margin: 10mm 12mm 8mm; }
+  @page { size: A4; margin: 8mm 11mm 6mm; }
   * { box-sizing: border-box; }
-  body { font: 9.5pt/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #222; margin: 0; }
-  h1 { font-size: 14pt; margin: 0 0 2mm; }
-  .head { display: grid; grid-template-columns: 1.1fr 1.4fr 1fr 1fr; gap: 3mm; margin-bottom: 3mm; }
-  .field { border-bottom: 1px solid #999; padding-top: 4mm; font-size: 8pt; color: #666; }
-  .say { border: 1.5px solid #1f6f6a; border-radius: 2mm; padding: 2mm 3mm; margin-bottom: 3mm; background: #f1f7f6; }
+  body { font: 9pt/1.25 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #222; margin: 0; }
+  h1 { font-size: 13pt; margin: 0 0 1mm; }
+  .head { display: grid; grid-template-columns: 1.1fr 1.4fr 1fr 1fr; gap: 3mm; margin-bottom: 2.5mm; }
+  .field { border-bottom: 1px solid #999; padding-top: 3mm; font-size: 8pt; color: #666; }
+  .say { border: 1.5px solid #1f6f6a; border-radius: 2mm; padding: 1.5mm 3mm; margin-bottom: 2mm; background: #f1f7f6; }
   .say b { color: #1f6f6a; }
-  .rules { font-size: 8.5pt; color: #444; margin: 0 0 3mm; }
+  .rules { font-size: 8.5pt; color: #444; margin: 0 0 2mm; }
   table { width: 100%; border-collapse: collapse; }
-  th, td { border: 1px solid #bbb; padding: 0.9mm 1.6mm; vertical-align: top; text-align: left; }
+  th, td { border: 1px solid #bbb; padding: 0.7mm 1.6mm; vertical-align: top; text-align: left; }
   th { background: #eee; font-size: 8.5pt; }
-  td.cp { width: 44%; }
+  td.cp { width: 52%; }
   td.cp small { color: #666; display: block; font-size: 8pt; }
-  td.mk { width: 9%; text-align: center; font-size: 12pt; color: #aaa; }
-  td.nt { width: 29%; }
+  td.mk { width: 7%; text-align: center; font-size: 12pt; line-height: 1; color: #aaa; }
+  td.nt { width: 27%; }
   tr.sec td { background: #f6f1e7; font-weight: 700; font-size: 8.5pt; padding: 0.8mm 1.6mm; }
-  .legend { font-size: 8pt; color: #555; margin: 1mm 0 3mm; }
+  .legend { font-size: 8pt; color: #555; margin: 1mm 0 2mm; }
   .q { display: grid; grid-template-columns: 1fr 1fr; gap: 2mm 4mm; }
   .q div { border-bottom: 1px solid #bbb; min-height: 10mm; font-size: 9pt; }
   .q div.wide { grid-column: 1 / -1; }
-  .end { margin-top: 3mm; font-size: 8.5pt; border-top: 1.5px solid #c8643b; padding-top: 1.5mm; }
+  .end { margin-top: 2mm; font-size: 8.5pt; border-top: 1.5px solid #c8643b; padding-top: 1.5mm; }
   .end b { color: #c8643b; }
 </style>
 </head>
 <body>
 <h1>Плейтест «Касса» — лист наблюдателя</h1>
 <div class="head">
-  <div class="field">Игрок № / роль</div>
-  <div class="field">Кассир · клиент · геймер (обвести)</div>
-  <div class="field">Устройство</div>
+  <div class="field">Игрок №</div>
+  <div class="field">Играет на телефоне: часто · редко (обвести)</div>
+  <div class="field">Модель телефона, браузер</div>
   <div class="field">Дата, начало–конец</div>
 </div>
 
-<div class="say"><b>Сказать только это:</b> «Мы проверяем игру, а не тебя: если что-то непонятно — виновата игра. Ты новый кассир. Играй как хочешь и думай вслух. Я не подскажу. Если что-то мешает — жми ✎ вверху и пиши».</div>
-<p class="rules"><b>Не помогать.</b> Застрял больше минуты — записать где, потом подсказать и пометить «П». Не объяснять правила, не хвалить, не оправдываться за игру. Сидеть сбоку, а не за спиной.</p>
+<div class="say"><b>Сказать только это:</b> «Мы проверяем игру, а не тебя: если что-то непонятно — виновата игра. Ты — новый кассир. Играй как хочешь и думай вслух. Подсказывать я не буду. Если что-то мешает — нажми ✎ вверху и напиши».</div>
+<p class="rules"><b>Не помогать.</b> Застревание дольше минуты — записать где, потом подсказать и пометить «П». Не объяснять правила, не хвалить, не оправдываться за игру. Сидеть сбоку, а не за спиной.</p>
 
 <table>
-  <tr><th>Момент игры</th><th>Замер<br>&gt;10 с</th><th>Не туда / ошибка</th><th>Спросил вслух</th><th>Что именно (слова игрока)</th></tr>
-  <tr class="sec"><td colspan="5">День 1 · пн</td></tr>
-  <tr><td class="cp">Утро: карточка пароля, «Открыть двери»<small>понял, что надо нажать «Следующий»?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
-  <tr><td class="cp">К-001 взнос: язык приветствия<small>выбрал язык клиента или наугад?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
-  <tr><td class="cp">Пересчёт машинкой → ввод суммы с табло<small>понял, откуда брать сумму?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
-  <tr><td class="cp">Первая выдача: проверка паспорта<small>сравнивал лицо и данные или жал «всё совпадает»?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
-  <tr><td class="cp">Выдача купюр из ящика<small>нашёл, как добавить/убрать купюру?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
-  <tr><td class="cp">Смешанная купюра («СМЕШ» в кармане машинки)<small>вернуть клиенту или добавить — решил сам?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
-  <tr><td class="cp">«Тут ровно 1 000 000», а машинка насчитала меньше<small>ввёл с табло или со слов клиента?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
-  <tr><td class="cp">Очередь: кольца терпения, ушедшие клиенты<small>заметил, что люди ждут?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
-  <tr><td class="cp">Вечерняя сверка<small>понял «Должно / Есть / Разница»? искал строку?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
-  <tr><td class="cp">Стройка: лампа, растение<small>понял, куда ставить и зачем?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
-  <tr class="sec"><td colspan="5">День 2 · вт</td></tr>
-  <tr><td class="cp">Визор «Ойна-1»: заряд и подсказка<small>нашёл кнопку? берёг заряд?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
-  <tr><td class="cp">Обмен USD: выбор колонки курса<small>покупка или продажа — понял, какая?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
-  <tr><td class="cp">Просроченный паспорт<small>заметил дату? отказал вежливо?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
-  <tr><td class="cp">Другое / дни 3–5</td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
+  <tr><th>Момент игры</th><th>Замер<br>&gt;10 с</th><th>Не<br>туда</th><th>Вопрос</th><th>Что именно (слова игрока)</th></tr>
+  <tr class="sec"><td colspan="5">День 1 (10–15 минут)</td></tr>
+  <tr><td class="cp">Утро: пароль, набор купюр, «Открыть двери»<small>понятно, что дальше надо нажать «Следующий»?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
+  <tr><td class="cp">Приветствие<small>ответ на языке клиента или наугад?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
+  <tr><td class="cp">Пересчёт машинкой → ввод суммы с табло<small>понятно, откуда брать сумму?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
+  <tr><td class="cp">Первая выдача: проверка документа<small>сравнивает лицо, имя и срок или сразу жмёт «Всё совпадает»?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
+  <tr><td class="cp">Выдача купюр из ящика<small>понятно, как добавить и убрать? находит «по 10» и «← Сумма»?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
+  <tr><td class="cp">«Купюра другого номинала — похоже, попала случайно»<small>вернуть клиенту или добавить: решение без подсказки?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
+  <tr><td class="cp">«Тут ровно 1 000 000», а машинка насчитала меньше<small>вводит с табло или со слов клиента?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
+  <tr><td class="cp">Очередь: цветные кольца терпения<small>заметно, что люди ждут? (в день 1 никто не уходит)</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
+  <tr><td class="cp">Вечерняя сверка<small>понятно «Должно быть / Есть в ящике / Разница»? ищет строку в журнале?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
+  <tr><td class="cp">Обустройство зала<small>покупает что-нибудь? понятно, куда ставить и зачем?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
+  <tr class="sec"><td colspan="5">День 2 (ещё около 15 минут)</td></tr>
+  <tr><td class="cp">Кнопка с очками и «100%» (визор)<small>находит кнопку? понимает, что заряд кончается?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
+  <tr><td class="cp">Обмен долларов: карточка «Покупка» или «Продажа»<small>понятно, какая нужна и почему?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
+  <tr><td class="cp">Документ с истёкшим сроком<small>видит дату? вежливо отказывает?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
+  <tr><td class="cp">Клиент ушёл, не дождавшись<small>заметно? понятно почему?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
+  <tr><td class="cp">Карточка после клиента: звёзды и причина<small>читает, за что сняли звезду?</small></td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
+  <tr><td class="cp">Другое, дни 3–5</td><td class="mk">□</td><td class="mk">□</td><td class="mk">□</td><td class="nt"></td></tr>
 </table>
-<p class="legend">Отметить галочкой; «П» — пришлось подсказать. Улыбка, «о!», «ещё один клиент» — тоже записать, это сигнал, что работает.</p>
+<p class="legend">Отметить галочкой; «П» — пришлось подсказать. Улыбка, «о!», «ещё один клиент» — тоже записать: это сигнал, что работает. Что-то сломалось — сфотографировать экран.</p>
 
 <div class="q">
-  <div>1. Что ты делал в этой игре? (своими словами)</div>
+  <div>1. Что надо делать в этой игре? (своими словами)</div>
   <div>2. Где было непонятно, что делать?</div>
   <div>3. Где было скучно?</div>
   <div>4. Что такое «вечерняя сверка» и зачем она?</div>
-  <div class="wide">5. Сыграл бы завтра ещё один день? Почему? · Кассиру: где игра сильнее всего врёт про настоящую работу?</div>
+  <div class="wide">5. Хочется сыграть завтра ещё один день? Почему?</div>
 </div>
 
-<div class="end"><b>После игрока:</b> «Отчёт» → «Скопировать текст» / «Скачать файлом» → сохранить с номером игрока. Затем «Новый игрок: стереть отчёт и сохранение». Лист сфотографировать.</div>
+<div class="end"><b>После игрока:</b> «Отчёт» (или ✎ → «Открыть отчёт о прохождении») → «Скопировать текст» → сохранить с номером игрока. Лист сфотографировать. <b>Перед следующим:</b> первый экран → «Отчёт о прохождении» → «Новый игрок: стереть отчёт и сохранение», через секунду нажать ещё раз.</div>
 </body>
 </html>

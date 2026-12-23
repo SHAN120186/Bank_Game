@@ -1,7 +1,8 @@
 // Playtest log: what a tester did, kept only on their device, turned into a plain-text report
 // they send by hand. No names, no network, no personal data: only game facts and timings.
 import { OP_LABEL } from './calendar';
-import type { OpKind } from './types';
+import { fmt } from './money';
+import type { Hidden, OpKind } from './types';
 
 export const LOG_KEY = 'bank-teller-playlog-v1';
 
@@ -18,8 +19,10 @@ export interface ClientLog {
   hints: number;
   /** times the game said "no" (warn/bad feedback) */
   slips: number;
-  hidden: string[];
+  hidden: Hidden[];
   noticed: boolean;
+  /** a rude answer or a false alarm */
+  offended?: boolean;
   refused?: boolean;
   left?: boolean;
   exam?: boolean;
@@ -33,7 +36,10 @@ export interface DayLog {
   diff: number;
   found: boolean;
   reconSec: number;
-  bought: string[];
+  /** visor hints used in the evening */
+  reconHints?: number;
+  /** missing until the shop has been closed for the day */
+  bought?: string[];
 }
 
 export interface NoteLog {
@@ -86,6 +92,13 @@ export function saveLog(storage: Pick<Storage, 'setItem'> | null, log: PlayLog):
   }
 }
 
+/** A reloaded day goes on from the last served client: whoever left after that save is still in the hall and must not be counted twice. */
+export function forgetUnsaved(log: PlayLog, day: number, gone: string[]): void {
+  let i = log.clients.length;
+  while (i > 0 && log.clients[i - 1]?.left) i--;
+  log.clients = log.clients.filter((c, j) => j < i || c.day !== day || gone.includes(c.ticket));
+}
+
 export const STEP_LABEL: Record<string, string> = {
   greet: 'приветствие',
   countIn: 'пересчёт денег',
@@ -96,10 +109,14 @@ export const STEP_LABEL: Record<string, string> = {
   talk: 'разговор',
 };
 
-const HIDDEN_LABEL: Record<string, string> = {
-  wrongPerson: 'выдал деньги по чужому паспорту',
-  expiredServed: 'обслужил по просроченному паспорту',
+/** Mistakes the client does not mention, in plain words. */
+export const HIDDEN_LABEL: Record<Hidden, string> = {
+  wrongPerson: 'деньги выданы по чужому документу',
+  expiredServed: 'деньги выданы по просроченному документу',
   wrongAccount: 'платёж ушёл на чужой лицевой счёт',
+  overTyped: 'записано больше, чем насчитала машинка',
+  wrongRate: 'деньги посчитаны не по тому курсу',
+  overPaid: 'клиенту отдали больше, чем нужно',
 };
 
 export const SCREEN_LABEL: Record<string, string> = {
@@ -132,7 +149,7 @@ export function summarize(log: PlayLog): string {
   out.push('Отчёт о прохождении «Касса» (прототип первой недели)');
   out.push(`Сборка: ${log.build || 'неизвестна'}`);
   out.push(`Устройство: ${log.device || 'неизвестно'}`);
-  out.push(`Активной игры: ${mmss(log.playSec)} · остановился на: день ${log.lastDay || '—'}, ${SCREEN_LABEL[log.lastScreen] ?? log.lastScreen} · начинал игру заново: ${Math.max(0, log.runs - 1)} раз`);
+  out.push(`Активной игры: ${mmss(log.playSec)} · где остановка: день ${log.lastDay || '—'}, ${SCREEN_LABEL[log.lastScreen] ?? log.lastScreen} · игра начата заново: ${Math.max(0, log.runs - 1)} раз`);
   const mean = served.length ? served.reduce((a, c) => a + c.stars, 0) / served.length : 0;
   out.push(`Клиенты: обслужено ${served.length}, ушли не дождавшись ${left.length}${served.length ? ` · средняя оценка ${one(mean)}★` : ''}`);
 
@@ -155,21 +172,24 @@ export function summarize(log: PlayLog): string {
 
   const noticed = served.filter((c) => c.noticed);
   out.push(`Ошибки, замеченные клиентом: ${noticed.length}${noticed.length ? ` (${noticed.map((c) => `д${c.day} ${OP_LABEL[c.op].toLowerCase()}`).join(', ')})` : ''}`);
+  const offended = served.filter((c) => c.offended);
+  if (offended.length) out.push(`Клиент обижен (грубый ответ или ложная тревога): ${offended.map((c) => `д${c.day} ${OP_LABEL[c.op].toLowerCase()}`).join(', ')}`);
   const hidden = served.flatMap((c) => c.hidden.map((h) => `д${c.day} ${HIDDEN_LABEL[h] ?? h}`));
-  out.push(`Скрытые ошибки: ${hidden.length ? hidden.join('; ') : 'нет'}`);
+  out.push(`Ошибки, о которых клиент промолчал: ${hidden.length ? hidden.join('; ') : 'нет'}`);
   const slips = served.reduce((a, c) => a + c.slips, 0);
   const hints = served.reduce((a, c) => a + c.hints, 0);
   out.push(`Предупреждения игры: ${slips} · подсказки визора: ${hints}`);
   const refused = served.filter((c) => c.refused).length;
   if (refused) out.push(`Отказов по правилу: ${refused}`);
-  if (exam.length) out.push(`Экзамен: пройдено ситуаций ${exam.length}, ошибок ${exam.filter((c) => c.noticed || c.hidden.length).length}`);
+  if (exam.length) out.push(`Экзамен: пройдено ситуаций ${exam.length}, с ошибкой ${exam.filter((c) => c.noticed || c.offended || c.hidden.length).length}`);
 
   if (log.days.length) {
     out.push('');
     out.push('По дням:');
     for (const d of log.days) {
-      const cash = d.diff === 0 ? 'касса сошлась' : `${d.diff > 0 ? 'излишек' : 'недостача'} ${Math.abs(d.diff).toLocaleString('ru-RU')} сум, ${d.found ? 'ошибку нашёл' : 'не нашёл'}`;
-      out.push(`  День ${d.day}: обслужено ${d.served}, ушли ${d.left}, ${one(d.meanStars)}★, ${cash}, сверка ${mmss(d.reconSec)}${d.bought.length ? `, купил: ${d.bought.join(', ')}` : ', ничего не купил'}`);
+      const cash = d.diff === 0 ? 'касса сошлась' : `${d.diff > 0 ? 'излишек' : 'недостача'} ${fmt(Math.abs(d.diff))} сум, ${d.found ? 'причина найдена' : 'причина не найдена'}`;
+      const bought = !d.bought ? 'магазин ещё не закрыт' : d.bought.length ? `покупки: ${d.bought.join(', ')}` : 'без покупок';
+      out.push(`  День ${d.day}: обслужено ${d.served}, ушли ${d.left}, ${one(d.meanStars)}★, ${cash}, сверка ${mmss(d.reconSec)}${d.reconHints ? `, подсказок визора ${d.reconHints}` : ''}, ${bought}`);
     }
   }
 
@@ -188,7 +208,7 @@ export function summarize(log: PlayLog): string {
         continue;
       }
       const steps = Object.entries(c.steps).map(([k, v]) => `${STEP_LABEL[k] ?? k} ${Math.round(v)}`).join(', ');
-      const marks = [c.exam ? 'экзамен' : '', c.noticed ? 'клиент заметил ошибку' : '', c.hidden.length ? 'скрытая ошибка' : '', c.hints ? `подсказок ${c.hints}` : '', c.refused ? 'отказ' : ''].filter(Boolean).join(', ');
+      const marks = [c.exam ? 'экзамен' : '', c.noticed ? 'клиент заметил ошибку' : '', c.offended ? 'клиент обижен' : '', c.hidden.map((h) => HIDDEN_LABEL[h] ?? h).join(', '), c.hints ? `подсказок ${c.hints}` : '', c.refused ? 'отказ' : ''].filter(Boolean).join(', ');
       out.push(`  д${c.day} ${c.ticket} ${OP_LABEL[c.op]} ${Math.round(c.sec)} с ${c.exam ? '' : `${c.stars}★ `}[${steps}]${marks ? ` — ${marks}` : ''}`);
     }
   }

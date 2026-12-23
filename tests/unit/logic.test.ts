@@ -3,8 +3,9 @@ import { canPlace, cozyAt, decayAt, seats, startLayout } from '../../src/game/bu
 import { dayPlan, LAST_DAY, USD_BUY, USD_SELL } from '../../src/game/calendar';
 import { generateDay, generateExam } from '../../src/game/clients';
 import { closeDay, morningOutcomes, nextDay } from '../../src/game/day';
-import { fingerprints, Ledger, MAX_PAYOUT_NOTES, PRESETS } from '../../src/game/ledger';
-import { countNotes, DENOMS, fmt, notesTotal, roundPayout, splitAmount } from '../../src/game/money';
+import { CLEAN } from '../../src/game/evening';
+import { Ledger, MAX_PAYOUT_NOTES, PRESETS } from '../../src/game/ledger';
+import { countNotes, fmt, notesTotal, roundPayout, splitAmount } from '../../src/game/money';
 import { comparableTraits, impostor, randomFace, sameStable } from '../../src/game/people';
 import { dayScore, nextStars, rateClient } from '../../src/game/rating';
 import { Rng } from '../../src/game/rng';
@@ -12,55 +13,11 @@ import { OpSession } from '../../src/game/session';
 import { Shift } from '../../src/game/shift';
 import { load, newGame, save } from '../../src/game/state';
 import type { Client } from '../../src/game/types';
-
-function memStore() {
-  const m = new Map<string, string>();
-  return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
-}
-
-/** What a player can really put on the tray: only notes that are in the drawer. */
-function fromDrawer(s: OpSession, amount: number): Record<number, number> {
-  const ledger = (s as unknown as { ledger: Ledger }).ledger;
-  const notes = splitAmount(amount, DENOMS, ledger.drawer);
-  if (!notes) throw new Error(`the drawer cannot pay ${amount}: ${JSON.stringify(ledger.drawer)}`);
-  return notes as Record<number, number>;
-}
-
-/** Bring a session to the given step with right answers. */
-function until(s: OpSession, t: string): void {
-  for (let i = 0; i < 30 && !s.done && s.step.t !== t; i++) solve(s);
-  expect(s.step.t).toBe(t);
-}
-
-function find(day: number, ok: (c: Client) => boolean): Client {
-  for (let seed = 1; seed < 500; seed++) {
-    const c = generateDay(day, seed).find(ok);
-    if (c) return c;
-  }
-  throw new Error('no such client');
-}
-
-/** Play the current step with the right answer. */
-function solve(s: OpSession): void {
-  const sol = s.solution();
-  if (!sol) return;
-  if (sol.action === 'greet') s.greet(sol.arg as 'uz');
-  if (sol.action === 'pocket') s.resolvePocket('return');
-  if (sol.action === 'accept') s.acceptCount();
-  if (sol.action === 'enter') s.enter(sol.arg as string);
-  if (sol.action === 'check') s.check(sol.arg as number | null);
-  if (sol.action === 'choose') s.choose(sol.arg as number);
-  if (sol.action === 'payout') s.payout(fromDrawer(s, sol.arg as number));
-  if (sol.action === 'talk') s.talk(sol.arg as number);
-}
-
-function playSession(s: OpSession, limit = 30): void {
-  for (let i = 0; i < limit && !s.done; i++) solve(s);
-}
+import { find, fromDrawer, memStore, playDay, playSession, solve, until } from './helpers';
 
 describe('money', () => {
   it('formats and rounds in the client favour', () => {
-    expect(fmt(1850000)).toBe('1\u202f850\u202f000');
+    expect(fmt(1850000)).toBe('1\u00a0850\u00a0000');
     expect(roundPayout(227850)).toBe(228000);
     expect(notesTotal({ 200000: 5, 1000: 3 })).toBe(1003000);
     expect(splitAmount(650000, [200000, 50000])).toEqual({ 200000: 3, 50000: 1 });
@@ -92,20 +49,6 @@ describe('generation', () => {
   });
 });
 
-describe('ledger fingerprints (П13)', () => {
-  it('finds one-note, line, double and rate differences', () => {
-    const lines = [
-      { id: 1, time: 0, ticket: 'К-1', name: '', kind: 'deposit' as const, label: '', amount: 750000, actual: 750000, replay: '' },
-      { id: 2, time: 0, ticket: 'К-2', name: '', kind: 'exchange' as const, label: '', amount: -3795000, actual: -3825000, replay: '', usd: 300, rateUsed: USD_SELL, rateRight: USD_BUY },
-    ];
-    expect(fingerprints(-200000, lines).map((f) => f.fp)).toContain('note');
-    expect(fingerprints(-750000, lines).map((f) => f.fp)).toContain('line');
-    expect(fingerprints(-1500000, lines).map((f) => f.fp)).toContain('double');
-    const rate = fingerprints(-30000, lines).find((f) => f.fp === 'rate');
-    expect(rate?.lineIds).toEqual([2]);
-  });
-});
-
 describe('sessions', () => {
   it('every operation played correctly keeps the drawer balanced', () => {
     for (let d = 1; d <= LAST_DAY; d++) {
@@ -114,8 +57,8 @@ describe('sessions', () => {
         const s = new OpSession(c, ledger, d, () => 600);
         playSession(s);
         expect(s.done).toBe(true);
-        expect(s.noticed).toBe(false);
-        expect(s.hidden).toEqual([]);
+        expect(s.flawless).toBe(true);
+        expect(s.why).toEqual([]);
       }
       expect(ledger.diff()).toBe(0);
     }
@@ -130,7 +73,8 @@ describe('sessions', () => {
     s.enter(String(c.data.kind === 'deposit' ? c.data.claimed : 0));
     expect(s.done).toBe(true);
     expect(ledger.diff()).toBe(-50000);
-    expect(ledger.candidates().map((f) => f.fp)).toContain('note');
+    expect(s.hidden).toEqual(['overTyped']);
+    expect(s.feedback.map((f) => f.kind)).not.toContain('bad'); // nobody says a word: the evening will show it
   });
 
   it('a wrong rate column overpays and is caught as a rate difference', () => {
@@ -145,8 +89,8 @@ describe('sessions', () => {
     const st = s.step;
     expect(st.t).toBe('payout');
     if (st.t === 'payout') s.payout(splitAmount(st.target, [200000, 100000, 50000, 10000, 5000, 1000]) ?? {});
-    expect(ledger.diff()).toBeLessThan(0);
-    expect(ledger.candidates().map((f) => f.fp)).toContain('rate');
+    expect(ledger.diff()).toBe(-usd * (USD_SELL - USD_BUY));
+    expect(s.hidden).toEqual(['wrongRate']);
   });
 
   it('serving an expired document is a hidden mistake; refusing politely is not', () => {
@@ -201,13 +145,12 @@ describe('the drawer can always pay', () => {
     }
   });
 
-  it('a vault line never becomes a suspect in the evening', () => {
+  it('notes from the vault balance themselves in the journal', () => {
     const ledger = new Ledger({ 1000: 5 });
     ledger.topUp(200000, 600);
     expect(ledger.lines).toHaveLength(1);
+    expect(ledger.lines[0]).toMatchObject({ kind: 'vault', amount: 20000000, actual: 20000000 });
     expect(ledger.diff()).toBe(0);
-    ledger.pay({ 200000: 1 }); // a note lost
-    for (const f of ledger.candidates()) expect(f.lineIds).toEqual([]);
   });
 });
 
@@ -276,6 +219,7 @@ describe('impostors', () => {
         const live = c.person.face;
         const seen = comparableTraits(doc, live).filter((t) => doc[t] !== live[t]);
         expect(seen).toHaveLength(1);
+        expect(seen).not.toContain('ears'); // two pixels on a phone: nobody can be blamed for missing them
       }
     }
     expect(n).toBeGreaterThan(300);
@@ -342,7 +286,7 @@ describe('a closed tab', () => {
     const st = newGame(5);
     const shift = new Shift(st, 'normal');
     st.shift = shift.save();
-    closeDay(st, shift, { diff: 0, found: false }, []);
+    closeDay(st, shift, CLEAN, []);
     expect(st.closedDay).toBe(1);
     expect(st.shift).toBeUndefined();
     nextDay(st);
@@ -352,8 +296,10 @@ describe('a closed tab', () => {
 
 describe('rating and stars', () => {
   it('rates clients 1..5', () => {
-    expect(rateClient({ op: 'deposit', seconds: 20, clientNoticedError: false, wentRed: false, answeredInLang: true, normActive: true, strict: false }).stars).toBe(5);
-    expect(rateClient({ op: 'deposit', seconds: 99, clientNoticedError: true, wentRed: true, answeredInLang: false, normActive: true, strict: true }).stars).toBe(1);
+    expect(rateClient({ op: 'deposit', seconds: 20, clientNoticedError: false, offended: false, wentRed: false, answeredInLang: true, normActive: true, strict: false }).stars).toBe(5);
+    expect(rateClient({ op: 'deposit', seconds: 99, clientNoticedError: true, offended: false, wentRed: true, answeredInLang: false, normActive: true, strict: true }).stars).toBe(1);
+    const calm = { op: 'deposit' as const, seconds: 20, clientNoticedError: false, offended: false, wentRed: false, answeredInLang: true, normActive: true, strict: false };
+    expect(rateClient({ ...calm, offended: true, answeredInLang: false }).reasons).toEqual(['+1 быстро', '−1 клиент обижен']);
     expect(dayScore([5, 5], [-3])).toBe(4);
     expect(nextStars(2.5, 4.5)).toBe(3);
   });
@@ -394,19 +340,9 @@ describe('full week autoplay', () => {
     for (;;) {
       morningOutcomes(st);
       const shift = new Shift(st, 'normal');
-      let guard = 0;
-      while (shift.phase !== 'over' && guard++ < 20000) {
-        if (shift.phase === 'lunch') shift.finishLunch();
-        if (!shift.session) shift.callNext();
-        if (shift.session) {
-          playSession(shift.session);
-          shift.completeSession();
-        }
-        shift.tick(0.5);
-      }
-      expect(shift.phase).toBe('over');
+      playDay(shift);
       expect(shift.ledger.diff()).toBe(0);
-      const sum = closeDay(st, shift, { diff: 0, found: false }, []);
+      const sum = closeDay(st, shift, CLEAN, []);
       expect(sum.left).toBe(0);
       expect(sum.served).toBe(dayPlan(st.day).clients);
       if (!nextDay(st)) break;
@@ -435,12 +371,12 @@ describe('playtest log', () => {
     log.notes.push({ day: 2, where: 'смена, К-004 выдача, проверка документа', text: 'не понял, где срок' });
     const t = summarize(log);
     expect(t).toContain('обслужено 2, ушли не дождавшись 1');
-    expect(t).toContain('начинал игру заново: 1 раз');
+    expect(t).toContain('игра начата заново: 1 раз');
     expect(t).toContain('проверка документа 40 с'); // slowest step listed first
     expect(t.indexOf('проверка документа 40')).toBeLessThan(t.indexOf('пересчёт денег 12'));
-    expect(t).toContain('выдал деньги по чужому паспорту');
+    expect(t).toContain('д2 деньги выданы по чужому документу');
     expect(t).toContain('недостача 50');
-    expect(t).toContain('купил: Стул');
+    expect(t).toContain('покупки: Стул');
     expect(t).toContain('не понял, где срок');
     expect(t).toContain('12 мин 34 с');
     const mem = new Map<string, string>();

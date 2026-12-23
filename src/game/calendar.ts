@@ -49,7 +49,7 @@ export interface DayPlan {
   visor: boolean;
   tornBundle: boolean;
   exam: boolean;
-  task: string | null;
+  task: { kind: 'langs' | 'cash'; text: string } | null;
   note: string; // one-line plan text
 }
 
@@ -73,15 +73,15 @@ export function dayPlan(day: number): DayPlan {
   };
   switch (day) {
     case 1:
-      return { ...base, clients: 7, ops: ['deposit', 'withdraw'], open: 12 * 60, close: 16 * 60, lunch: false, note: 'Первый день. Взносы и выдачи.' };
+      return { ...base, clients: 7, ops: ['deposit', 'withdraw'], open: 12 * 60, close: 16 * 60, lunch: false, note: 'Первый день. Люди кладут деньги на карту и снимают со счёта.' };
     case 2:
-      return { ...base, clients: 7, ops: ['deposit', 'withdraw', 'exchange'], newOp: 'exchange', note: 'Новое: обмен долларов. Визор.' };
+      return { ...base, clients: 7, ops: ['deposit', 'withdraw', 'exchange'], newOp: 'exchange', note: 'Новое: обмен долларов. И очки-визор: подсказывают, пока есть заряд.' };
     case 3:
       return { ...base, clients: 7, newOp: 'utility', note: 'Новое: коммунальные платежи.' };
     case 4:
-      return { ...base, clients: 8, tornBundle: true, task: 'Ответь трём клиентам на их языке', note: 'День закрепления. Утром — корешок из хранилища.' };
+      return { ...base, clients: 8, tornBundle: true, task: { kind: 'langs', text: 'ответь трём клиентам на их языке' }, note: 'Новых операций нет. Утром — пачка купюр из хранилища.' };
     default:
-      return { ...base, clients: 8, exam: true, task: 'Закрой день без недостачи', note: 'Пятница, зарплата. Вечером — экзамен.' };
+      return { ...base, clients: 8, exam: true, task: { kind: 'cash', text: 'закрой день без недостачи' }, note: 'Пятница, день зарплаты. Вечером — экзамен.' };
   }
 }
 

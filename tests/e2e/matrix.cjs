@@ -15,9 +15,12 @@ const RUNS = [
   ['phone-d4', { MODE: 'touch', VIEW: '412x730', SEED: 4, ...day(4) }],
   ['phone-d5', { MODE: 'touch', VIEW: '390x664', SEED: 5, ...day(5) }],
   ['small-d1', { MODE: 'touch', VIEW: '320x568', SEED: 6, ...day(1) }],
+  ['small-d2', { MODE: 'touch', VIEW: '320x568', SEED: 21, WRONG: 0.3, ...day(2) }],
   ['small-d3', { MODE: 'touch', VIEW: '375x553', SEED: 7, ...day(3) }],
   ['tall-d2', { MODE: 'touch', VIEW: '390x844', SEED: 8, ...day(2) }],
+  ['side-d2', { MODE: 'touch', VIEW: '667x375', SEED: 2, WRONG: 0.3, ...day(2) }],
   ['side-d3', { MODE: 'touch', VIEW: '740x360', SEED: 9, ...day(3) }],
+  ['side-d4', { MODE: 'touch', VIEW: '844x340', SEED: 22, WRONG: 0.3, ...day(4) }],
   ['tablet-d4', { MODE: 'touch', VIEW: '768x1024', SEED: 10, ...day(4) }],
   ['keys-d1', { MODE: 'keys', VIEW: '1366x768', SEED: 11, ...day(1) }],
   ['keys-d2', { MODE: 'keys', VIEW: '1366x657', SEED: 12, ...day(2) }],
@@ -28,6 +31,8 @@ const RUNS = [
   ['wrong-d3', { MODE: 'keys', VIEW: '1366x768', SEED: 17, WRONG: 0.4, PRESET: 'large', ...day(3) }],
   ['wrong-d4', { MODE: 'touch', VIEW: '360x640', SEED: 18, WRONG: 0.4, ...day(4) }],
   ['wrong-d5', { MODE: 'touch', VIEW: '390x844', SEED: 19, WRONG: 0.4, PRESET: 'small', ...day(5) }],
+  ['giveup-d1', { MODE: 'touch', VIEW: '360x640', SEED: 23, WRONG: 0.5, GIVEUP: 1, ...day(1) }],
+  ['giveup-d2', { MODE: 'mouse', VIEW: '1366x657', SEED: 24, WRONG: 0.5, GIVEUP: 1, ...day(2) }],
   ['hopeless-d4', { MODE: 'mouse', VIEW: '1366x768', SEED: 20, WRONG: 1, ...day(4) }],
 ].filter(([n]) => n.includes(filter));
 

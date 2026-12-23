@@ -11,7 +11,6 @@ export interface GameState {
   day: number;
   stars: number;
   fund: number; // branch fund for building, sum
-  money: number; // hero's personal money
   xp: number;
   level: number;
   rank: 'intern' | 'cashier';
@@ -51,7 +50,6 @@ export function newGame(seed: number): GameState {
     day: 1,
     stars: 2.5,
     fund: 0,
-    money: 0,
     xp: 0,
     level: 1,
     rank: 'intern',

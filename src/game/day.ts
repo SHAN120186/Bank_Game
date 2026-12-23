@@ -1,14 +1,12 @@
-import { LAST_DAY } from './calendar';
+import { dayPlan, LAST_DAY } from './calendar';
+import { providerFor } from './clients';
+import type { Reconcile } from './evening';
+import { fmtSum } from './money';
 import { dayScore, halfStars, nextStars, xpForLevel } from './rating';
 import type { Outcome, Shift } from './shift';
 import type { GameState } from './state';
 
-export interface Reconcile {
-  diff: number; // actual - expected
-  found: boolean;
-}
-
-export interface DaySummary {
+export interface DaySummary extends DayMoney {
   day: number;
   served: number;
   left: number;
@@ -17,32 +15,63 @@ export interface DaySummary {
   score: number;
   starsBefore: number;
   starsAfter: number;
-  income: number;
-  bonus: number;
-  cleanCash: boolean;
-  shortage: number;
-  fromBonus: number;
-  fromFund: number;
+  /** after everything above */
+  fund: number;
   xp: number;
   levelBefore: number;
   levelAfter: number;
+  /** null: no task today */
+  taskDone: boolean | null;
   hallNote: string;
   events: string[];
-  examPassed: boolean | null;
   examScore: number | null;
 }
 
-/** Apply the morning outcomes scheduled for today; returns them for display. */
+/** For a drawer that matched the journal without any search. */
+const CLEAN_BONUS = 100000;
+/** The first evening shop always has something to buy, whatever happened to the cash. */
+const FIRST_EVENING_FUND = 200000;
+const TASK_XP = 30;
+
+/** Pay the outcomes that fell due today. The returned `fund` is what really moved: the fund never goes below zero. */
 export function morningOutcomes(st: GameState): Outcome[] {
   const list = st.outcomes.filter((o) => o.day === st.day);
   st.outcomes = st.outcomes.filter((o) => o.day !== st.day);
-  for (const o of list) st.fund = Math.max(0, st.fund + o.fund);
-  return list;
+  return list.map((o) => {
+    const moved = Math.max(-st.fund, o.fund);
+    st.fund += moved;
+    return { ...o, fund: moved };
+  });
+}
+
+export interface DayMoney {
+  income: number;
+  /** for clients who gave 4-5 stars */
+  bonus: number;
+  /** for a drawer that matched the journal at once */
+  cleanBonus: number;
+  /** the part of the shortage nobody explained */
+  shortage: number;
+  /** what the branch really pays for it: the fund never goes below zero, the bank covers the rest */
+  paid: number;
+}
+
+/** Everything the closing of the day does to the fund. */
+export function dayMoney(st: GameState, shift: Shift, rec: Reconcile): DayMoney {
+  const served = shift.results.filter((r) => !r.left);
+  const income = served.reduce((a, r) => a + r.income, 0);
+  const bonus = Math.round(served.filter((r) => r.stars >= 4).reduce((a, r) => a + r.income * 0.1, 0) / 1000) * 1000;
+  const cleanBonus = rec.diff === 0 ? CLEAN_BONUS : 0;
+  const shortage = Math.max(0, -rec.rest);
+  const keep = st.day === 1 ? FIRST_EVENING_FUND : 0;
+  const paid = Math.min(shortage, Math.max(0, st.fund + income + bonus + cleanBonus - keep));
+  return { income, bonus, cleanBonus, shortage, paid };
 }
 
 export function closeDay(st: GameState, shift: Shift, rec: Reconcile, todaysOutcomes: Outcome[]): DaySummary {
   const res = shift.results;
-  const servedList = res.filter((r) => !r.left);
+  const served = res.filter((r) => !r.left);
+  const left = res.length - served.length;
   const stars = res.map((r) => r.stars);
   const mods = [...shift.modifiers, ...todaysOutcomes.map((o) => o.score)];
   if (rec.diff !== 0) mods.push(rec.found ? -0.1 : -0.3);
@@ -50,31 +79,33 @@ export function closeDay(st: GameState, shift: Shift, rec: Reconcile, todaysOutc
   const starsBefore = st.stars;
   st.stars = nextStars(st.stars, score);
 
-  const income = servedList.reduce((a, r) => a + r.income, 0);
-  const bonus = Math.round(servedList.filter((r) => r.stars >= 4).reduce((a, r) => a + r.income * 0.1, 0) / 1000) * 1000;
-  let xp = servedList.reduce((a, r) => a + r.xp, 0);
+  const money = dayMoney(st, shift, rec);
+  st.fund += money.income + money.bonus + money.cleanBonus - money.paid;
 
-  // shortage: first the day's bonus, then the branch fund (never below zero)
-  const shortage = rec.diff < 0 ? -rec.diff : 0;
-  const fromBonus = Math.min(bonus, shortage);
-  let fund = st.fund + income;
-  const fromFund = Math.min(fund, shortage - fromBonus);
-  fund -= fromFund;
-  st.fund = fund;
-  st.money += bonus - fromBonus;
-  const cleanCash = rec.diff === 0;
-  if (cleanCash) {
-    st.money += 100000;
-    xp += 30;
-  }
   for (const o of shift.outcomes) st.outcomes.push(o);
-  if (rec.diff < 0 && rec.found) {
-    st.outcomes.push({ day: st.day + 1, text: `Клиент, которому вчера переплатили, принёс ${fmt(shortage)} сум. Деньги вернулись в фонд.`, fund: shortage, score: 0 });
+  if (rec.owed > 0) st.outcomes.push({ day: st.day + 1, text: `Клиент принёс лишние ${fmtSum(rec.owed)}: недостача закрыта, фонд не пострадал.`, fund: 0, score: 0 });
+
+  const events: string[] = [];
+  let examScore: number | null = null;
+  if (st.day === 1) st.visorFound = true;
+  if (st.day === 2) {
+    st.terminalFixed = true;
+    st.fund += 500000;
+    events.push('Мастер Ильхом\u2011ака починил терминал с талонами: ждать стало легче.');
+    events.push('Управляющий дал отделению 500 000 сум: «Сделай, чтобы людям было где сесть».');
   }
-  if (rec.diff > 0 && !rec.found) {
-    st.outcomes.push({ day: st.day + 1, text: 'Вчерашний излишек ушёл в банк. Клиент, которому не додали, может вернуться.', fund: 0, score: 0 });
+  if (shift.examResults.length) {
+    examScore = shift.examResults.filter(Boolean).length; // the exam cannot be failed; mistakes only cost experience
+    st.examScore = examScore;
+    st.rank = 'cashier';
+    st.fund += 1000000;
+    events.push(`Экзамен: верно ${examScore} из ${shift.examResults.length}. Звание «Кассир»! Отделению дали ${fmtSum(1000000)}.`);
   }
 
+  const task = dayPlan(st.day).task;
+  const taskDone = !task ? null : task.kind === 'langs' ? served.filter((r) => r.inLang).length >= 3 : money.shortage === 0;
+
+  const xp = served.reduce((a, r) => a + r.xp, 0) + (rec.diff === 0 ? 30 : 0) + (taskDone ? TASK_XP : 0) + (examScore ?? 0) * 20;
   const levelBefore = st.level;
   st.xp += xp;
   while (st.xp >= xpForLevel(st.level)) {
@@ -82,57 +113,28 @@ export function closeDay(st: GameState, shift: Shift, rec: Reconcile, todaysOutc
     st.level++;
   }
 
-  const events: string[] = [];
-  let examPassed: boolean | null = null;
-  let examScore: number | null = null;
-  if (st.day === 1) {
-    st.visorFound = true;
-  }
-  if (st.day === 2) {
-    st.terminalFixed = true;
-    st.fund += 500000;
-    events.push('Ильхом-ака починил терминал очереди: ждать стало легче.');
-    events.push('Управляющий дал 500 000 сум: «Сделай, чтобы людям было где сесть».');
-  }
-  if (shift.examResults.length) {
-    examScore = shift.examResults.filter(Boolean).length;
-    examPassed = true; // the exam cannot be failed; mistakes only cost XP
-    st.examScore = examScore;
-    st.rank = 'cashier';
-    st.xp += examScore * 20;
-    st.fund += 1000000;
-    events.push(`Экзамен: ${examScore} из 5 без ошибок. Звание «Кассир»! Грант отделению — 1 000 000 сум.`);
-  }
-
-  const seatedSaved = res.filter((r) => !r.left).length;
-  const hallNote = res.some((r) => r.left) ? `Ушли, не дождавшись: ${res.filter((r) => r.left).length}. Стулья и уют держат очередь.` : `Никто не ушёл из очереди (${seatedSaved} обслужено).`;
-
   delete st.shift;
   delete st.today;
   st.closedDay = st.day;
-  st.history.push({ day: st.day, served: servedList.length, left: res.length - servedList.length, score, stars: st.stars, earned: income, diff: rec.diff, found: rec.found });
+  st.history.push({ day: st.day, served: served.length, left, score, stars: st.stars, earned: money.income, diff: rec.diff, found: rec.found });
 
   return {
     day: st.day,
-    served: servedList.length,
-    left: res.length - servedList.length,
-    refused: servedList.filter((r) => r.refused).length,
+    served: served.length,
+    left,
+    refused: served.filter((r) => r.refused).length,
     meanStars: stars.length ? stars.reduce((a, b) => a + b, 0) / stars.length : 0,
     score,
     starsBefore: halfStars(starsBefore),
     starsAfter: halfStars(st.stars),
-    income,
-    bonus,
-    cleanCash,
-    shortage,
-    fromBonus,
-    fromFund,
+    ...money,
+    fund: st.fund,
     xp,
     levelBefore,
     levelAfter: st.level,
-    hallNote,
+    taskDone,
+    hallNote: left ? 'На стульях и в уютном зале люди ждут дольше.' : '',
     events,
-    examPassed,
     examScore,
   };
 }
@@ -143,6 +145,12 @@ export function nextDay(st: GameState): boolean {
   return true;
 }
 
-function fmt(n: number): string {
-  return n.toLocaleString('ru-RU').replace(/\u00a0/g, '\u202f');
+/** Mistakes of the last days whose consequences would come after the week: told on the final screen. */
+export function lateNews(st: GameState): string[] {
+  const out = st.outcomes.filter((o) => o.day > LAST_DAY).map((o) => o.text);
+  for (const f of st.followUps) {
+    if (f.day <= LAST_DAY || f.client.data.kind !== 'complaint') continue;
+    out.push(`Клиент ${f.client.person.name} придёт с уведомлением о долге (${(providerFor(f.client.data.refAccount) ?? 'услуги').toLowerCase()}): платёж ушёл на чужой лицевой счёт.`);
+  }
+  return out;
 }

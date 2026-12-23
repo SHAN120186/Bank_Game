@@ -173,8 +173,13 @@ export class Hall {
       if (e.state === 'waiting' || e.state === 'walking') {
         const k = Math.max(0, e.patienceLeft / e.client.patience);
         const col = k > 0.5 ? '#3c9a63' : k > 0.2 ? '#e2a93b' : '#c0392b';
-        c.strokeStyle = col;
+        // the whole ring stays visible under the arc: a short arc then reads as "little is left"
         c.lineWidth = Math.max(2, T * 0.09);
+        c.strokeStyle = '#ffffffcc';
+        c.beginPath();
+        c.arc(px, py - T * 0.45, T * 0.2, 0, Math.PI * 2);
+        c.stroke();
+        c.strokeStyle = col;
         c.beginPath();
         c.arc(px, py - T * 0.45, T * 0.2, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k);
         c.stroke();

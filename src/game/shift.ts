@@ -1,8 +1,8 @@
 import { decayAt, DOOR, QUEUE_SPOTS, seats, WINDOW_SPOT } from './build';
-import { dayPlan, NORM, type DayPlan } from './calendar';
+import { dayPlan, type DayPlan } from './calendar';
 import { generateDay, generateExam } from './clients';
 import { Ledger, PRESETS, type LedgerSave } from './ledger';
-import { notesTotal } from './money';
+import { fmtSum, notesTotal } from './money';
 import { rateClient, reward, type ServeResult } from './rating';
 import { OpSession, type Hint } from './session';
 import type { GameState } from './state';
@@ -136,6 +136,7 @@ export class Shift {
     sh.cleanStreak = s.cleanStreak;
     sh.clearHeadToday = s.clearHeadToday;
     sh.examResults = s.examResults;
+    sh.restack();
     return sh;
   }
 
@@ -151,8 +152,9 @@ export class Shift {
     return this.clock >= this.plan.close;
   }
 
-  get remainingClients(): number {
-    return this.pending.length + this.waiting.length + (this.session ? 1 : 0);
+  /** Somebody will still come in today. */
+  get moreToCome(): boolean {
+    return this.pending.length > 0;
   }
 
   /** Real seconds; the clock runs 1 game minute per second during reception. */
@@ -187,11 +189,13 @@ export class Shift {
       if (this.session) this.windowSeconds += dt;
       // end of reception
       if (this.doorsClosed && !this.pending.length && !this.waiting.length && !this.session) {
+        this.speed = 1;
         if (this.exam.length) this.phase = 'exam';
         else this.phase = 'over';
+        return;
       }
-      // nothing to do: fast-forward to the next arrival
-      this.speed = !this.session && !this.waiting.length && this.pending.length ? 6 : 1;
+      // nothing to do: fast-forward to the next arrival, or to the closing time after the last client
+      this.speed = this.session || this.waiting.length ? 1 : this.pending.length ? 6 : 12;
     } else if (this.phase === 'exam') {
       if (this.session) this.windowSeconds += dt;
       if (!this.session && !this.exam.length && !this.waiting.length) this.phase = 'over';
@@ -202,7 +206,7 @@ export class Shift {
   finishLunch(): void {
     if (this.phase !== 'lunch') return;
     this.lunchDone = true;
-    this.clock = 14 * 60;
+    this.clock = Math.max(this.clock, 14 * 60); // a long client may have eaten into the break: never turn the clock back
     this.charge = Math.min(100, this.charge + 30);
     this.phase = 'reception';
   }
@@ -268,7 +272,7 @@ export class Shift {
     e.seat = null;
     e.tx = DOOR[0] + 0.01;
     e.ty = DOOR[1] + 0.6;
-    this.results.push({ clientId: e.client.id, op: e.client.op, stars: 1, income: 0, xp: 0, reasons: ['ушёл, не дождавшись'], clean: false, left: true });
+    this.results.push({ clientId: e.client.id, ticket: e.client.ticket, op: e.client.op, stars: 1, income: 0, xp: 0, reasons: ['ушёл, не дождавшись'], clean: false, left: true });
     this.log.push(`${fmtClock(this.clock)} ушёл ${e.client.ticket}`);
     this.restack();
   }
@@ -300,19 +304,29 @@ export class Shift {
 
   private startSession(e: Entry): void {
     this.windowSeconds = 0;
-    this.session = new OpSession(e.client, this.ledger, this.st.day, () => this.clock);
+    // the exam has a training drawer: its mistakes must not empty the real one
+    const ledger = e.client.exam ? new Ledger(PRESETS.normal.notes) : this.ledger;
+    this.session = new OpSession(e.client, ledger, this.st.day, () => this.clock);
   }
 
   get current(): Entry | null {
     return this.entries.find((e) => e.state === 'window') ?? null;
   }
 
+  /** What a hint costs right now; 0 when this step is already paid for. */
+  hintCost(): number {
+    const s = this.session;
+    return s && s.hintRev !== s.rev ? (s.hint()?.cost ?? 0) : 0;
+  }
+
   useHint(): Hint | null {
-    if (!this.visorOn || !this.session) return null;
-    const h = this.session.hint();
-    if (!h || this.charge < h.cost) return null;
-    this.charge -= h.cost;
-    this.session.visorUsed = true;
+    const s = this.session;
+    const h = this.visorOn ? s?.hint() : null;
+    const cost = this.hintCost();
+    if (!s || !h || this.charge < cost) return null;
+    this.charge -= cost;
+    s.hintRev = s.rev;
+    s.visorUsed = true;
     return h;
   }
 
@@ -326,17 +340,20 @@ export class Shift {
       op: c.op,
       seconds: this.windowSeconds,
       clientNoticedError: s.noticed,
+      offended: s.offended,
       wentRed: e.wentRed,
       answeredInLang: s.answeredInLang,
       normActive: !this.st.calm,
       strict: c.strict,
     });
+    if (c.exam) return this.completeExam(s, e, stars);
     const big = c.data.kind === 'withdraw' && c.data.amount >= 10000000;
-    let { income, xp } = reward(c.op, stars, big);
-    if (s.refused) income = Math.round(income / 2 / 1000) * 1000;
+    // a refusal by the rule is work done right: it is paid like the operation itself, or breaking the rule would pay better
+    const { income, xp: base } = reward(c.op, stars, big);
+    let xp = base;
     if (s.prefMet) xp += 10;
     if (!s.visorUsed) xp = Math.round(xp * 1.1);
-    const clean = !s.noticed && !s.visorUsed;
+    const clean = !s.noticed && !s.offended && !s.visorUsed;
     if (clean) {
       this.cleanStreak++;
       if (this.cleanStreak % 3 === 0 && this.clearHeadToday < 15 && this.visorOn) {
@@ -344,16 +361,25 @@ export class Shift {
         this.clearHeadToday += 5;
       }
     } else this.cleanStreak = 0;
-    const r: ServeResult = { clientId: c.id, op: c.op, stars, income, xp, reasons, clean, ...(s.refused ? { refused: true } : {}) };
-    if (c.exam) {
-      this.examResults.push(!s.noticed && !s.hidden.length && (c.data.kind !== 'withdraw' || c.data.trap === 'none' || s.refused));
-    } else this.results.push(r);
+    const r: ServeResult = { clientId: c.id, ticket: c.ticket, op: c.op, stars, income, xp, reasons, clean, inLang: s.answeredInLang, ...(s.refused ? { refused: true } : {}) };
+    this.results.push(r);
     this.registerHidden(s);
+    this.seeOff(e);
+    return r;
+  }
+
+  /** The exam only counts right answers: no income, no consequences. */
+  private completeExam(s: OpSession, e: Entry, stars: number): ServeResult {
+    this.examResults.push(s.flawless);
+    this.seeOff(e);
+    return { clientId: s.client.id, ticket: s.client.ticket, op: s.client.op, stars, income: 0, xp: 0, reasons: [], clean: s.flawless, ...(s.refused ? { refused: true } : {}) };
+  }
+
+  private seeOff(e: Entry): void {
     e.state = 'leaving';
     e.tx = DOOR[0] + 0.01;
     e.ty = DOOR[1] + 0.6;
     this.session = null;
-    return r;
   }
 
   private registerHidden(s: OpSession): void {
@@ -361,11 +387,11 @@ export class Shift {
     const d = c.data;
     for (const h of s.hidden) {
       if (h === 'wrongPerson' && d.kind === 'withdraw') {
-        const loss = Math.min(d.amount, 2000000);
-        this.outcomes.push({ day: this.st.day + 1, text: `Пришёл настоящий владелец счёта ${d.record.name}: вчера деньги выдали по чужому документу. Банк вернул ему ${fmtMoney(d.amount)}, удержание из фонда — ${fmtMoney(loss)}.`, fund: -loss, score: -0.3 });
+        // how much the fund really loses is known (and said) on the day: it may hold less
+        this.outcomes.push({ day: this.st.day + 1, text: `Деньги со счёта (${d.record.name}) отдали чужому человеку. Банк вернул владельцу ${fmtSum(d.amount)}.`, fund: -Math.min(d.amount, 2000000), score: -0.3 });
       }
       if (h === 'expiredServed') {
-        this.outcomes.push({ day: this.st.day + 1, text: 'Контроль заметил выдачу по просроченному документу. Замечание в журнал.', fund: 0, score: -0.2 });
+        this.outcomes.push({ day: this.st.day + 1, text: 'Проверка заметила: деньги выдали по просроченному документу. Тебе сделали замечание.', fund: 0, score: -0.2 });
       }
       if (h === 'wrongAccount' && d.kind === 'utility') {
         this.st.followUps.push({
@@ -374,7 +400,7 @@ export class Shift {
             ...c,
             id: `${c.id}-back`,
             op: 'complaint',
-            data: { kind: 'complaint', refDay: this.st.day, refAccount: d.account, typedAccount: this.typedAccount(c.ticket) ?? d.account, amount: d.amount },
+            data: { kind: 'complaint', refDay: this.st.day, refAccount: d.account, typedAccount: s.typedAccount, amount: d.amount },
             arriveAt: 20,
           },
         });
@@ -386,24 +412,10 @@ export class Shift {
   drawerSummary(): { start: number; expected: number; actual: number; diff: number } {
     return { start: this.ledger.start, expected: this.ledger.expected(), actual: notesTotal(this.ledger.drawer), diff: this.ledger.diff() };
   }
-
-  private typedAccount(ticket: string): string | null {
-    const l = this.ledger.lines.filter((x) => x.ticket === ticket).pop();
-    const m = l?.label.match(/л\/с (\d+)/);
-    return m?.[1] ?? null;
-  }
-
-  normFor(): number {
-    return this.session ? NORM[this.session.client.op] : 0;
-  }
 }
 
 export function fmtClock(min: number): string {
   const h = Math.floor(min / 60);
   const m = Math.floor(min % 60);
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-}
-
-function fmtMoney(n: number): string {
-  return `${n.toLocaleString('ru-RU').replace(/\u00a0/g, '\u202f')} сум`;
 }

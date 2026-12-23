@@ -109,3 +109,10 @@ export const GREETING: Record<Lang, string> = {
   ru: 'Здравствуйте!',
   en: 'Hello!',
 };
+
+/** What a teller answers to each greeting. */
+export const REPLY: Record<Lang, string> = {
+  uz: 'Va alaykum assalom!',
+  ru: 'Здравствуйте!',
+  en: 'Hello!',
+};

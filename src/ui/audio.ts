@@ -68,6 +68,11 @@ export function chime(): void {
 export function bad(): void {
   tone(220, 0, 0.2, 0.15, 'triangle');
 }
+/** A client gives up and walks out. */
+export function leave(): void {
+  tone(330, 0, 0.18, 0.1, 'triangle');
+  tone(247, 0.14, 0.26, 0.1, 'triangle');
+}
 export function fanfare(): void {
   [523, 659, 784, 1046].forEach((f, i) => tone(f, i * 0.11, 0.3, 0.16, 'triangle'));
 }

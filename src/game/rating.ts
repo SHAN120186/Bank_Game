@@ -3,6 +3,7 @@ import type { OpKind } from './types';
 
 export interface ServeResult {
   clientId: string;
+  ticket: string;
   op: OpKind;
   stars: number; // 1..5
   income: number;
@@ -11,12 +12,16 @@ export interface ServeResult {
   clean: boolean; // no visor used and no correction noticed by client
   left?: boolean;
   refused?: boolean;
+  /** greeted in the client's own language */
+  inLang?: boolean;
 }
 
 export interface RateInput {
   op: OpKind;
   seconds: number; // time at the window
   clientNoticedError: boolean;
+  /** hurt by a rude answer or a false alarm */
+  offended: boolean;
   wentRed: boolean;
   answeredInLang: boolean;
   normActive: boolean;
@@ -27,21 +32,23 @@ export interface RateInput {
 export function rateClient(i: RateInput): { stars: number; reasons: string[] } {
   let s = 3;
   const reasons: string[] = [];
-  if (!i.clientNoticedError) {
+  // the chips tell what the client felt: a mistake nobody has noticed yet must not be praised or betrayed
+  const unhappy = i.clientNoticedError || i.offended;
+  if (!unhappy) {
     s += 1;
-    reasons.push('+1 без ошибок');
+    reasons.push('+1 без замечаний');
   }
   if (i.normActive && i.seconds <= NORM[i.op]) {
     s += 1;
-    reasons.push('+1 норматив');
+    reasons.push('+1 быстро');
   }
   if (i.answeredInLang) {
     s += 1;
     reasons.push('+1 на языке клиента');
   }
-  if (i.clientNoticedError) {
+  if (unhappy) {
     s -= 1;
-    reasons.push('−1 клиент заметил ошибку');
+    reasons.push(i.clientNoticedError ? '−1 клиент заметил ошибку' : '−1 клиент обижен');
   }
   if (i.wentRed && i.strict) {
     s -= 1;
