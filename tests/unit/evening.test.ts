@@ -95,6 +95,17 @@ describe('the evening search', () => {
     expect(ev.result()).toEqual({ diff: -2330000, found: true, rest: 0, owed: 30000 });
   });
 
+  it('a corrected record changes what must be in the drawer, a call to a client does not', () => {
+    const ledger = ledgerWith(line(1, 'deposit', 2500000, 250000), line(2, 'withdraw', -300000, -350000));
+    const ev = new Evening(ledger);
+    expect(ev.expected).toBe(ledger.expected());
+    ev.fix(ev.lines[0] as JournalLine);
+    expect(ev.expected).toBe(ledger.expected() - 2250000);
+    ev.fix(ev.lines[1] as JournalLine);
+    expect(ev.rest).toBe(0);
+    expect(ev.expected).toBe(ledger.actual() + ev.owed); // this part comes back tomorrow
+  });
+
   it('two mistakes that cancel each other leave nothing to search', () => {
     const ev = new Evening(ledgerWith(line(1, 'withdraw', -300000, -250000), line(2, 'deposit', 1000000, 950000)));
     expect(ev.diff).toBe(0);

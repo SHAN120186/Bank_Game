@@ -107,6 +107,8 @@ describe('sessions', () => {
 
   it('a mistyped utility account shows a different address', () => {
     const c = generateDay(3, 4).find((x) => x.op === 'utility') as Client;
+    // games saved by an earlier build hold the address in this very form: another space would make every receipt look wrong
+    expect(c.data.kind === 'utility' && c.data.address).toMatch(/^ул\. [А-Я][а-я]+, \d+, кв\. \d+$/);
     const s = new OpSession(c, new Ledger(PRESETS.normal.notes), 3, () => 600);
     s.greet(c.person.lang);
     const acc = c.data.kind === 'utility' ? c.data.account : '';
