@@ -194,6 +194,30 @@ canvas {
   #app.serving .panel > * {
     grid-column: 1;
   }
+  /* the column is too narrow for the ticket and the buttons side by side: the buttons go below the words */
+  @media (max-width: 799px) {
+    #app.serving .client {
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px 8px;
+    }
+    #app.serving .client .who,
+    #app.serving .client .who-top {
+      display: contents;
+    }
+    #app.serving .client .ticket {
+      flex: 1 1 0;
+    }
+    #app.serving .client .bubble {
+      order: 1;
+      flex: 1 0 100%;
+      margin-top: 0;
+    }
+    #app.serving .client .btn {
+      order: 2;
+      margin-left: 0;
+    }
+  }
   /* the client stays on the left, only the work on the right scrolls, and its number stays at the top */
   #app.serving .panel > .widget {
     grid-column: 2;
@@ -1045,6 +1069,7 @@ svg.face.photo {
   flex-direction: column;
   gap: 4px;
   align-items: flex-start;
+  text-align: left;
   background: #fff;
   border: 2px solid var(--line);
   border-radius: 12px;
@@ -1058,6 +1083,7 @@ svg.face.photo {
 .card-opt b {
   font-size: 17px;
   font-variant-numeric: tabular-nums;
+  white-space: pre-line; /* the rate stands on its own line, one under the other in both cards */
 }
 .card-opt small {
   color: var(--muted);

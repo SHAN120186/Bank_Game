@@ -35,6 +35,10 @@ function audit() {
     if (r.bottom > floor + 1 || r.top < pr.top - 1) bad.push(`the replay is out of sight (${Math.round(r.top)}..${Math.round(r.bottom)} of ${Math.round(floor)})`);
   }
   const client = panel.querySelector('.client');
+  if (client) for (const el of client.querySelectorAll('.ticket, .bubble, .btn')) {
+    const r = el.getBoundingClientRect();
+    if (r.width && r.right > client.getBoundingClientRect().right + 1) bad.push(`sticks out of the client's column: ${name(el)}`);
+  }
   if (client && (client.getBoundingClientRect().top < pr.top - 1 || client.getBoundingClientRect().bottom > pr.bottom + 1)) bad.push('the client is out of sight');
   // no word, sum or date is cut between two letters at the end of a line
   const texts = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);

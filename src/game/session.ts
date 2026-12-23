@@ -227,8 +227,8 @@ export class OpSession {
         title: 'Какой курс?',
         prompt: `Клиент сдаёт ${d.usdTotal}\u00a0$ и хочет сумы.`,
         options: [
-          { label: `Покупка ${fmt(USD_BUY)}`, sub: 'банк покупает доллары' },
-          { label: `Продажа ${fmt(USD_SELL)}`, sub: 'банк продаёт доллары' },
+          { label: `Покупка\n${fmt(USD_BUY)}`, sub: 'банк покупает доллары' },
+          { label: `Продажа\n${fmt(USD_SELL)}`, sub: 'банк продаёт доллары' },
         ],
       };
     } else if (this.phase === 3) {
