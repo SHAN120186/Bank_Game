@@ -523,6 +523,9 @@ canvas.hall {
   .who-top .btn.help span {
     display: none;
   }
+  .client .who-top {
+    gap: 4px;
+  }
 }
 .card.outcome.bad {
   border-left: 4px solid var(--red);
@@ -647,7 +650,8 @@ kbd {
   margin: 0 6px;
   opacity: 0.6;
 }
-@media (hover: none) {
+/* no key hints without a keyboard, and none in a window as narrow as a phone */
+@media (hover: none), (max-width: 480px) {
   kbd {
     display: none;
   }
@@ -1022,7 +1026,7 @@ svg.face.photo {
 }
 .val {
   font-weight: 600;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 /* choose */
@@ -1543,7 +1547,7 @@ svg.face.photo {
     padding: 5px 8px;
   }
   /* room for the number of the key next to the words */
-  @media (hover: hover) {
+  @media (hover: hover) and (min-width: 481px) {
     .serving .check-row {
       grid-template-columns: 96px 1fr 1fr;
     }

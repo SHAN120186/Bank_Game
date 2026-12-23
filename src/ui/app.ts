@@ -20,8 +20,11 @@ import { modalOpen, openNote, openReport } from './report';
 
 /** Below this height (a phone browser with its address bar) the hall gives way to the queue strip. Keep in sync with style.css. */
 const SHORT_SCREEN = 760;
-/** A second tap this soon after a new screen appeared was meant for the old one. */
+/** A second tap this soon after a new screen appeared, in the same place, was meant for the old one. */
 const DOUBLE_TAP_MS = 250;
+const DOUBLE_TAP_PX = 48;
+/** The screen that appears within this time after a tap was called by that tap. */
+const OWN_TAP_MS = 300;
 /** Reading time of a message: a long explanation stays longer. */
 const TOAST_MS = 2600;
 const TOAST_MS_PER_CHAR = 70;
@@ -62,8 +65,10 @@ export class App {
   private t = 0;
   private showingResult: string | null = null;
   private topKey = '';
-  /** when the panel was last replaced: a fast second tap must not land on the next screen */
+  /** when the panel was last replaced and by which tap: its second half must not land on the next screen */
   private panelAt = 0;
+  private panelTap: { x: number; y: number } | null = null;
+  private lastTap = { x: 0, y: 0, at: -Infinity };
   private view = '';
   /** rings of the waiting clients: replaces the hall on short screens while someone is at the window */
   private queue = h('div.queue-strip');
@@ -97,20 +102,21 @@ export class App {
     new ResizeObserver(() => this.hall.resize()).observe(this.hallWrap);
     window.addEventListener('keydown', (e) => this.onKeyDown(e));
     window.addEventListener('pointerdown', () => (this.tabbing = false), true);
+    window.addEventListener('pointerup', (e) => (this.lastTap = { x: e.clientX, y: e.clientY, at: performance.now() }), true);
     // a clicked button must not keep the focus: the next Enter or Space belongs to the step, not to it
     window.addEventListener('click', (e) => {
       const el = document.activeElement;
       if (e.detail > 0 && el instanceof HTMLElement && el.matches('#app button, #app summary')) el.blur();
     });
-    // a tap counts by the moment the finger came down: too soon after a new screen means it was meant for the old one
-    let downAt = -Infinity;
+    // a tap counts by the moment the finger came down
+    let down = { x: 0, y: 0, at: -Infinity };
     for (const type of ['pointerdown', 'pointerup', 'click'] as const) {
       this.panel.addEventListener(
         type,
         (e) => {
           if (!e.isTrusted || (type === 'click' && (e as MouseEvent).detail === 0)) return; // a script or a key
-          if (type === 'pointerdown') downAt = performance.now();
-          if (downAt - this.panelAt < DOUBLE_TAP_MS) {
+          if (type === 'pointerdown') down = { x: (e as MouseEvent).clientX, y: (e as MouseEvent).clientY, at: performance.now() };
+          if (this.strayTap(down)) {
             e.stopPropagation();
             if (type === 'click') e.preventDefault();
           }
@@ -142,6 +148,23 @@ export class App {
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
+  }
+
+  /** The panel shows something else now: remember which tap has done it. */
+  private panelChanged(): void {
+    this.panelAt = performance.now();
+    this.panelTap = this.panelAt - this.lastTap.at < OWN_TAP_MS ? this.lastTap : null;
+  }
+
+  /** Was this tap meant for the screen that has just gone? */
+  private strayTap(down: { x: number; y: number; at: number }): boolean {
+    const since = down.at - this.panelAt;
+    if (since < 0) return true;
+    if (since >= DOUBLE_TAP_MS) return false;
+    if (this.screen !== 'shift') return true; // nobody hurries in the evening, and a stray tap there may end the day
+    // at the window a quick tap in another place is a quick cashier: the first digit must not be lost
+    const by = this.panelTap; // null: the screen has changed by itself, any finger may be on its way to the old one
+    return !by || Math.hypot(down.x - by.x, down.y - by.y) < DOUBLE_TAP_PX;
   }
 
   private onKeyDown(e: KeyboardEvent): void {
@@ -294,7 +317,7 @@ export class App {
     const same = view === this.view;
     const at = this.panel.scrollTop;
     this.view = view;
-    if (!same) this.panelAt = performance.now(); // a redraw of the same screen keeps listening
+    if (!same) this.panelChanged(); // a redraw of the same screen keeps listening
     clear(this.panel);
     this.panel.append(...(children.filter(Boolean) as HTMLElement[]));
     this.panel.scrollTop = same ? at : 0; // the list does not jump when one card in it changes
@@ -497,7 +520,7 @@ export class App {
   }
 
   private tornBundleCard(): HTMLElement {
-    const card = h('div.card.story', {}, h('div.kicker', {}, 'Хранилище'), h('p', {}, 'Из хранилища принесли пачку: 100 купюр по 1 000. Бумажная лента на ней надорвана.'), h('p.rule', {}, 'П15. Лента на пачке цела — верим. Надорвана — считаем машинкой.'));
+    const card = h('div.card.story', {}, h('div.kicker', {}, 'Хранилище'), h('p', {}, `Из хранилища принесли пачку: 100 купюр по ${fmt(1000)}. Бумажная лента на ней надорвана.`), h('p.rule', {}, 'П15. Лента на пачке цела — верим. Надорвана — считаем машинкой.'));
     const res = h('div');
     const lock = (): void => card.querySelectorAll<HTMLButtonElement>('.choices button').forEach((b) => (b.disabled = true));
     card.append(
@@ -518,7 +541,7 @@ export class App {
     sfx.rustle(1.0);
     res.replaceChildren(h('p', {}, '…'));
     this.after(1000, () => {
-      res.replaceChildren(h('p', {}, 'Машинка: 99 × 1 000 = 99 000. Не хватает 1 000.'), button('Составить акт и вернуть пачку', () => {
+      res.replaceChildren(h('p', {}, `Машинка: 99 × ${fmt(1000)} = ${fmt(99000)}. Не хватает ${fmt(1000)}.`), button('Составить акт и вернуть пачку', () => {
         this.tornBundleDone = true;
         this.toast('Акт составлен: за эту тысячу отвечаешь не ты', 'ok');
         if (this.st) this.st.xp += 15;
@@ -803,7 +826,7 @@ export class App {
         toast: (text, kind) => this.toast(text, kind),
         price: (shortage) => dayMoney(st, sh, { diff: -shortage, found: false, rest: -shortage, owed: 0 }).paid,
         onHint: () => this.reconHints++,
-        onRedraw: () => (this.panelAt = performance.now()),
+        onRedraw: () => this.panelChanged(),
         onDone: (rec) => this.goResults(rec),
       }),
     );
@@ -917,7 +940,7 @@ export class App {
       this.buildSel = null;
       this.returning = null;
       this.renderBuild();
-      this.panelAt = performance.now(); // the bar has changed under the finger: a double tap must not end the day
+      this.panelChanged(); // the bar has changed under the finger: a double tap must not end the day
     };
     const back = this.returning;
     if (back) {
@@ -1000,7 +1023,7 @@ export class App {
     this.toast(`${it.name}: готово`, 'ok');
     this.buildSel = null;
     this.renderBuild();
-    this.panelAt = performance.now();
+    this.panelChanged();
   }
 
   private endEvening(): void {

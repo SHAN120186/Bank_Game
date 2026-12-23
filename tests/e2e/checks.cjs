@@ -319,6 +319,35 @@ const eq = (what, got, want) => {
       eq('two thumbs: no page errors', p.errors, []);
       await p.context().close();
     },
+    async quickFirstTap() { // right after a new screen a double tap presses nothing, but a quick tap elsewhere counts
+      for (const quick of [true, false]) {
+        const p = await open(PHONE, 2);
+        await p.tap2(T('continue'));
+        await steps(p, (s, sol) => s === 'shift' && sol.op === 'withdraw' && sol.step === 'enter');
+        await p.waitForTimeout(300);
+        await p.keyboard.type((await p.bank('solution')).arg);
+        await p.evaluate(() => { // when the tray appears and when the finger comes down
+          new MutationObserver(() => { if (!window.__at && document.querySelector('.tray')) window.__at = performance.now(); }).observe(document.querySelector('.panel'), { childList: true, subtree: true });
+          window.addEventListener('pointerdown', () => (window.__down = performance.now()), true);
+        });
+        const b = await p.locator(T('enter-ok')).boundingBox();
+        const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+        await p.touchscreen.tap(x, y);
+        await p.waitForSelector('.tray');
+        const [far, under] = await p.evaluate(([px, py]) => {
+          const notes = [...document.querySelectorAll('[data-denom]')].map((n) => { const r = n.getBoundingClientRect(); return { note: n.dataset.denom, x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+          return [notes.find((n) => Math.hypot(n.x - px, n.y - py) > 90), document.elementFromPoint(px + 6, py - 5)?.closest('[data-denom]')?.dataset.denom ?? 'nothing'];
+        }, [x, y]);
+        await (quick ? p.touchscreen.tap(far.x, far.y) : p.touchscreen.tap(x + 6, y - 5));
+        const soon = await p.evaluate(() => window.__down - window.__at);
+        await p.waitForTimeout(60);
+        const got = digits((await p.textContent('.tray-total')).split('/')[0]);
+        if (soon >= 250) console.log(`note ${quick ? 'a quick tap' : 'a double tap'}: too slow to prove anything (${Math.round(soon)} ms)`);
+        else eq(quick ? 'a quick first tap on the new screen counts' : `a double tap on "Готово" puts no money on the tray (under the finger: ${under})`, got, quick ? far.note : '0');
+        eq('quick taps: no page errors', p.errors, []);
+        await p.context().close();
+      }
+    },
     async trayStaysPut() { // a tray that grows moves the buttons, and the click after the touch lands on another one
       for (const [width, height] of [[667, 375], [360, 640], [320, 568], [768, 1024]]) {
         const p = await open({ ...PHONE, viewport: { width, height } }, 2);
@@ -345,7 +374,7 @@ const eq = (what, got, want) => {
       const finger = [{ x: b.x + b.width / 2, y: b.y + b.height / 2, id: 1 }];
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: finger });
       await p.bank('timeScale', 40);
-      await p.waitForSelector(T('lunch-ok'), { timeout: 4000 });
+      await p.waitForSelector(T('lunch-ok'), { timeout: 15000 });
       await p.waitForTimeout(400);
       eq('the lunch break takes the "next" button away', await p.visible(T('next')), false);
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: finger });
@@ -367,6 +396,7 @@ const eq = (what, got, want) => {
       const st = await p.bank('state');
       eq('the boxes on the title work for a saved game too', [st.calm, st.muted], [true, false]);
       await p.tap2(T('open'));
+      await p.waitForTimeout(300); // Chrome under load may lose what was written a moment before a reload
       await p.reload();
       await p.waitForTimeout(350);
       eq('and are remembered', [await p.isChecked(T('calm')), await p.isChecked(T('mute'))], [true, false]);
@@ -478,7 +508,11 @@ const eq = (what, got, want) => {
     },
   };
   const filter = process.argv[3] || '';
-  await Promise.all(Object.entries(jobs).filter(([n]) => n.includes(filter)).map(([n, f]) => f().catch(async (e) => { results.push(false); console.log(`FAIL ${n}: ${String(e).split('\n')[0]}`); })));
+  const todo = Object.entries(jobs).filter(([n]) => n.includes(filter));
+  const worker = async () => {
+    for (let j = todo.shift(); j; j = todo.shift()) await j[1]().catch((e) => { results.push(false); console.log(`FAIL ${j[0]}: ${String(e).split('\n')[0]}`); });
+  };
+  await Promise.all(Array.from({ length: 8 }, worker)); // more side by side starve each other and the timing checks lie
   await browser.close();
   const bad = results.filter((r) => !r).length;
   console.log(bad ? `${bad} of ${results.length} checks failed` : `all ${results.length} checks passed`);

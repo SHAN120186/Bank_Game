@@ -13,6 +13,7 @@
     "e2e": "node tests/e2e/play.cjs",
     "e2e:checks": "node tests/e2e/checks.cjs",
     "e2e:screens": "node tests/e2e/matrix.cjs",
+    "e2e:safari": "node tests/e2e/safari.cjs",
     "publish:pages": "bash scripts/publish.sh"
   },
   "dependencies": {

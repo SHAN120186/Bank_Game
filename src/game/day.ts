@@ -28,10 +28,13 @@ export interface DaySummary extends DayMoney {
 }
 
 /** For a drawer that matched the journal without any search. */
-const CLEAN_BONUS = 100000;
+export const CLEAN_BONUS = 100000;
 /** The first evening shop always has something to buy, whatever happened to the cash. */
 const FIRST_EVENING_FUND = 200000;
 const TASK_XP = 30;
+/** What the manager gives the branch: after day 2 and after the exam. */
+const FURNITURE_GRANT = 500000;
+const EXAM_GRANT = 1000000;
 
 /** Pay the outcomes that fell due today. The returned `fund` is what really moved: the fund never goes below zero. */
 export function morningOutcomes(st: GameState): Outcome[] {
@@ -90,16 +93,16 @@ export function closeDay(st: GameState, shift: Shift, rec: Reconcile, todaysOutc
   if (st.day === 1) st.visorFound = true;
   if (st.day === 2) {
     st.terminalFixed = true;
-    st.fund += 500000;
+    st.fund += FURNITURE_GRANT;
     events.push('Мастер Ильхом\u2011ака починил терминал с талонами: ждать стало легче.');
-    events.push('Управляющий дал отделению 500 000 сум: «Сделай, чтобы людям было где сесть».');
+    events.push(`Управляющий дал отделению ${fmtSum(FURNITURE_GRANT)}: «Сделай, чтобы людям было где сесть».`);
   }
   if (shift.examResults.length) {
     examScore = shift.examResults.filter(Boolean).length; // the exam cannot be failed; mistakes only cost experience
     st.examScore = examScore;
     st.rank = 'cashier';
-    st.fund += 1000000;
-    events.push(`Экзамен: верно ${examScore} из ${shift.examResults.length}. Звание «Кассир»! Отделению дали ${fmtSum(1000000)}.`);
+    st.fund += EXAM_GRANT;
+    events.push(`Экзамен: верно ${examScore} из ${shift.examResults.length}. Звание «Кассир»! Отделению дали ${fmtSum(EXAM_GRANT)}.`);
   }
 
   const task = dayPlan(st.day).task;

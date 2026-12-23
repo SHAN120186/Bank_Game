@@ -26,6 +26,7 @@ npm run build
 npm run e2e              # вся неделя подряд через отладочные хуки
 npm run e2e:checks       # перезагрузка вкладки, окна, клавиатура, двойные касания, магазин
 npm run e2e:screens      # дни 1–5 настоящими касаниями и клавишами на разных экранах, с ошибками и без
+npm run e2e:safari       # дни 1–5 на телефонных экранах в движке Safari и нажатия мышью по настоящим кнопкам
 ```
 
 Для `e2e` нужен Playwright с Chromium; в зависимостях проекта его нет:
@@ -33,6 +34,8 @@ npm run e2e:screens      # дни 1–5 настоящими касаниями 
 ```bash
 npm install --no-save playwright && npx playwright install chromium
 ```
+
+Для `e2e:safari` — WebKitGTK (Linux): `sudo apt-get install webkit2gtk-driver xvfb`. Это тот же движок, что в Safari, но не iPhone.
 
 Отладка в консоли браузера: `__BANK__.step()` делает один правильный ход, `__BANK__.timeScale(10)` ускоряет время.
 

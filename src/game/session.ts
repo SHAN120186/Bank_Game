@@ -43,9 +43,9 @@ const SPEAKS: Record<Lang, string> = { uz: 'по-узбекски', ru: 'по-р
 /** what the client says for the service on the receipt: «оплатить воду» */
 const PAY_FOR: Record<string, string> = { Электроэнергия: 'свет', Газ: 'газ', Вода: 'воду' };
 
-/** "30393004" -> "30 393 004": the way it is printed on the receipt */
+/** "30393004" -> "30 393 004", in one piece: the way it is printed on the receipt */
 function fmtAccount(a: string): string {
-  return `${a.slice(0, 2)} ${a.slice(2, 5)} ${a.slice(5)}`;
+  return `${a.slice(0, 2)}\u00a0${a.slice(2, 5)}\u00a0${a.slice(5)}`;
 }
 
 /** One client at the window: a small state machine that turns player actions into journal lines. */
@@ -134,7 +134,7 @@ export class OpSession {
         return `Хочу снять ${fmtSum(d.amount)}.${pref}`;
       }
       case 'exchange':
-        return `Поменяйте, пожалуйста, ${d.usdTotal} $ на сумы.`;
+        return `Поменяйте, пожалуйста, ${d.usdTotal}\u00a0$ на сумы.`;
       case 'utility':
         return `Хочу оплатить ${PAY_FOR[d.provider] ?? 'услуги'}, вот квитанция.`;
       case 'complaint':
@@ -225,7 +225,7 @@ export class OpSession {
       this.step = {
         t: 'choose',
         title: 'Какой курс?',
-        prompt: `Клиент сдаёт ${d.usdTotal} $ и хочет сумы.`,
+        prompt: `Клиент сдаёт ${d.usdTotal}\u00a0$ и хочет сумы.`,
         options: [
           { label: `Покупка ${fmt(USD_BUY)}`, sub: 'банк покупает доллары' },
           { label: `Продажа ${fmt(USD_SELL)}`, sub: 'банк продаёт доллары' },
@@ -379,7 +379,7 @@ export class OpSession {
     const d = this.client.data;
     if (s.unit === 'sum' && (Number(v) === 0 || Number(v) % 1000 !== 0)) {
       // "650" instead of "650 000": the smallest note is 1 000, such a sum cannot be paid or taken
-      this.say('warn', 'Система: купюр мельче 1 000 сум нет. Проверь, все ли нули на месте.');
+      this.say('warn', `Система: купюр мельче ${fmtSum(1000)} нет. Проверь, все ли нули на месте.`);
       return;
     }
     if (s.unit === 'digits' && v.length !== s.maxLen) {
@@ -394,7 +394,7 @@ export class OpSession {
     if (d.kind === 'utility' && this.phase === 1) this.accountText = v;
     if (d.kind === 'exchange') {
       if (this.entered !== d.usdTotal) {
-        this.slip(`Клиент: «Там было ${d.usdTotal} $, а не ${this.entered}!» Исправляем.`);
+        this.slip(`Клиент: «Там было ${d.usdTotal}\u00a0$, а не ${this.entered}!» Исправляем.`);
         this.entered = d.usdTotal;
       }
     }

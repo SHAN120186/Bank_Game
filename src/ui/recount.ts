@@ -1,3 +1,4 @@
+import { CLEAN_BONUS } from '../game/day';
 import { CAUSE_TEXT, causeOf, CLEAN, Evening, FIX, type Reconcile } from '../game/evening';
 import { FP_HINT, FP_LABEL } from '../game/ledger';
 import { fmt, fmtSum } from '../game/money';
@@ -43,7 +44,7 @@ export function recountView(sh: Shift, host: RecountHost): HTMLElement {
   if (ev.diff === 0) {
     drawSums();
     sfx.fanfare();
-    top.append(h('div.card.ok', {}, h('h2', {}, 'Касса сошлась!'), h('p', {}, 'За точный день отделению добавят 100 000 сум.')));
+    top.append(h('div.card.ok', {}, h('h2', {}, 'Касса сошлась!'), h('p', {}, `За точный день отделению добавят ${fmtSum(CLEAN_BONUS)}.`)));
     dock.append(toResults(CLEAN));
     return h('div.stack-col', {}, table, top, dock);
   }

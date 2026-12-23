@@ -10,6 +10,7 @@
 //   START=1 DAYS=5          first and last day to play (days can run side by side)
 //   GIVEUP=1                do not look for the evening difference, close the day with it
 const { chromium } = require('playwright');
+const { audit } = require('./audit.cjs');
 const { startAt } = require('./save.cjs');
 const path = require('path');
 const fs = require('fs');
@@ -29,49 +30,6 @@ let rs = SEED * 7919 + 13;
 const rnd = () => ((rs = (rs * 1103515245 + 12345) % 2147483648) / 2147483648);
 const T = (id) => `[data-test="${id}"]`;
 const digits = (s) => (s || '').replace(/\D/g, '');
-
-/** Runs in the page: what would annoy a person on this screen. */
-function audit() {
-  const bad = [];
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const panel = document.querySelector('.panel');
-  const pr = panel.getBoundingClientRect();
-  const name = (el) => (el.getAttribute('data-test') || el.className || el.tagName).toString().slice(0, 40);
-  if (document.documentElement.scrollWidth > vw + 1) bad.push('page scrolls sideways');
-  if (panel.scrollWidth > panel.clientWidth + 1) bad.push('panel scrolls sideways');
-  const main = panel.querySelector('.btn.primary');
-  if (main) {
-    const r = main.getBoundingClientRect();
-    if (r.bottom > Math.min(vh, pr.bottom) + 1 || r.top < pr.top - 1) bad.push(`main button out of sight: ${name(main)}`);
-  }
-  for (const el of panel.querySelectorAll('button, .bubble, .val, .rule, .source, .field, td, .toast')) {
-    const r = el.getBoundingClientRect();
-    if (!r.width) continue;
-    if (r.right > vw + 1 || r.left < -1) bad.push(`sticks out: ${name(el)}`);
-    if (el.scrollWidth > el.clientWidth + 2 && el.tagName !== 'SPAN') bad.push(`text does not fit: ${name(el)}`);
-  }
-  for (const el of panel.querySelectorAll('button:not([disabled]):not(.tray-item)')) {
-    const r = el.getBoundingClientRect();
-    if (!r.width) continue; // hidden
-    if (r.width < 40 || r.height < 36) bad.push(`small target ${Math.round(r.width)}x${Math.round(r.height)}: ${name(el)}`);
-  }
-  // the bar at the bottom floats over the list: what matters must not hide behind it
-  const dock = panel.querySelector('.actions.dock');
-  const floor = Math.min(vh, pr.bottom, dock ? dock.getBoundingClientRect().top : Infinity);
-  const first = dock && dock.classList.contains('ask') ? null : panel.querySelector('.cat');
-  if (first && first.getBoundingClientRect().bottom > floor + 1) bad.push('the first row of the shop hides behind the button');
-  const replay = panel.querySelector('.replay');
-  if (replay) {
-    const r = replay.getBoundingClientRect();
-    if (r.bottom > floor + 1 || r.top < pr.top - 1) bad.push(`the replay is out of sight (${Math.round(r.top)}..${Math.round(r.bottom)} of ${Math.round(floor)})`);
-  }
-  const client = panel.querySelector('.client');
-  if (client && (client.getBoundingClientRect().top < pr.top - 1 || client.getBoundingClientRect().bottom > pr.bottom + 1)) bad.push('the client is out of sight');
-  const top = document.querySelector('.topbar').getBoundingClientRect();
-  if (top.height > 62) bad.push(`top bar is ${Math.round(top.height)} px high`);
-  return { bad: [...new Set(bad)], scroll: Math.max(0, panel.scrollHeight - panel.clientHeight), hall: Math.round(document.querySelector('.hall-wrap').getBoundingClientRect().height) };
-}
 
 (async () => {
   fs.mkdirSync(out, { recursive: true });

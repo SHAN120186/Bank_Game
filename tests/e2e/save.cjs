@@ -11,4 +11,4 @@ function put([key, day, seed]) {
 }
 
 const startAt = (ctx, day, seed) => ctx.addInitScript(put, [KEY, day, seed]);
-module.exports = { startAt };
+module.exports = { startAt, put, KEY };

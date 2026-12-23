@@ -221,11 +221,14 @@ function formatVal(v: string, unit: 'sum' | 'usd' | 'digits'): string {
   return fmt(Number(v));
 }
 
+/** Long words get a place for the hyphen: a narrow phone must not cut them between two random letters. */
+const soft = (s: string): string => s.replace(/(Электро|Ремеслен|Абрико|Грана|Родни)(?=[а-я]{4})/g, '$1\u00ad');
+
 function check(st: Extract<Step, { t: 'check' }>, s: OpSession, api: PanelApi): HTMLElement {
   let sel: number | null = null;
   const rows = st.rows.map((r, i) => {
-    const left = r.leftFace ? faceSvg(r.leftFace, 76, 'photo') : h('span.val', {}, r.left);
-    const right = r.rightFace ? faceSvg(r.rightFace, 76, 'live') : h('span.val', {}, r.right);
+    const left = r.leftFace ? faceSvg(r.leftFace, 76, 'photo') : h('span.val', {}, soft(r.left));
+    const right = r.rightFace ? faceSvg(r.rightFace, 76, 'live') : h('span.val', {}, soft(r.right));
     const row = h(
       'button.check-row',
       { type: 'button', 'data-test': `row-${i}` },
