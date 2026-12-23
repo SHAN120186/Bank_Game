@@ -45,6 +45,8 @@ export interface NoteLog {
 export interface PlayLog {
   v: 1;
   device: string;
+  /** build stamp(s) this tester played, in order */
+  build?: string;
   runs: number;
   /** real seconds of active play */
   playSec: number;
@@ -57,6 +59,12 @@ export interface PlayLog {
 
 export function emptyLog(device = ''): PlayLog {
   return { v: 1, device, runs: 0, playSec: 0, lastScreen: 'title', lastDay: 0, clients: [], days: [], notes: [] };
+}
+
+/** Remember which build is being played; a change mid-test stays visible in the report. */
+export function noteBuild(log: PlayLog, id: string): void {
+  if (!log.build) log.build = id;
+  else if (!log.build.endsWith(id)) log.build += ` → ${id}`;
 }
 
 export function loadLog(storage: Pick<Storage, 'getItem'> | null): PlayLog | null {
@@ -122,6 +130,7 @@ export function summarize(log: PlayLog): string {
   const left = log.clients.filter((c) => c.left);
   const exam = log.clients.filter((c) => c.exam);
   out.push('Отчёт о прохождении «Касса» (прототип первой недели)');
+  out.push(`Сборка: ${log.build || 'неизвестна'}`);
   out.push(`Устройство: ${log.device || 'неизвестно'}`);
   out.push(`Активной игры: ${mmss(log.playSec)} · остановился на: день ${log.lastDay || '—'}, ${SCREEN_LABEL[log.lastScreen] ?? log.lastScreen} · начинал игру заново: ${Math.max(0, log.runs - 1)} раз`);
   const mean = served.length ? served.reduce((a, c) => a + c.stars, 0) / served.length : 0;

@@ -6,7 +6,7 @@ import { fmt, fmtSum, splitAmount } from '../game/money';
 import { halfStars, xpForLevel } from '../game/rating';
 import type { OpSession } from '../game/session';
 import { fmtClock, Shift, type Outcome } from '../game/shift';
-import { emptyLog, LOG_KEY, loadLog, saveLog, SCREEN_LABEL, STEP_LABEL, type PlayLog } from '../game/playlog';
+import { emptyLog, LOG_KEY, loadLog, noteBuild, saveLog, SCREEN_LABEL, STEP_LABEL, type PlayLog } from '../game/playlog';
 import { load, newGame, save, wipe, type GameState } from '../game/state';
 import type { JournalLine } from '../game/types';
 import { faceSvg, glassesIcon, starRow } from './art';
@@ -242,6 +242,7 @@ export class App {
         h('label.opt', { for: 'calm' }, calm, ' Спокойный режим — очередь терпеливее, без норматива'),
         h('label.opt', { for: 'mute' }, mute, ' Без звука'),
         h('p.fine', {}, 'Прототип первой недели. Все пороги и курсы — игровые, в жизни правила длиннее. Название банка и графика — после согласования с банком.'),
+        h('p.fine', { 'data-test': 'build-id' }, `Сборка ${__BUILD__}`),
       ),
     );
   }
@@ -260,6 +261,7 @@ export class App {
   // ---------------- morning ----------------
   private startDay(st: GameState): void {
     this.st = st;
+    noteBuild(this.log, __BUILD__);
     sfx.setMuted(st.muted);
     this.shift = null;
     this.screen = 'morning';
