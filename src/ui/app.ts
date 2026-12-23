@@ -1,26 +1,37 @@
-import { canPlace, CATALOG, GRID_W, item, startLayout } from '../game/build';
+import { canPlace, CATALOG, cellsOf, GRID_W, item, seesBoard, startLayout } from '../game/build';
 import { dayLabel, dayPlan, LAST_DAY, OP_LABEL, USD_BUY, USD_SELL } from '../game/calendar';
-import { closeDay, morningOutcomes, nextDay, type DaySummary, type Reconcile } from '../game/day';
-import { FP_HINT, FP_LABEL, PRESETS } from '../game/ledger';
+import { closeDay, dayMoney, lateNews, morningOutcomes, nextDay } from '../game/day';
+import { CAUSE_TEXT, causeOf, type Reconcile } from '../game/evening';
+import { PRESETS } from '../game/ledger';
 import { DENOMS, fmt, fmtSum, splitAmount } from '../game/money';
-import { halfStars, xpForLevel } from '../game/rating';
-import type { OpSession } from '../game/session';
+import { halfStars, xpForLevel, type ServeResult } from '../game/rating';
+import type { Feedback, OpSession } from '../game/session';
 import { fmtClock, Shift, type Outcome } from '../game/shift';
-import { emptyLog, LOG_KEY, loadLog, noteBuild, saveLog, SCREEN_LABEL, STEP_LABEL, type PlayLog } from '../game/playlog';
-import { load, newGame, save, wipe, type GameState } from '../game/state';
-import type { JournalLine } from '../game/types';
+import { emptyLog, forgetUnsaved, HIDDEN_LABEL, LOG_KEY, loadLog, noteBuild, saveLog, SCREEN_LABEL, STEP_LABEL, type PlayLog } from '../game/playlog';
+import { changedElsewhere, load, newGame, save, wipe, type GameState } from '../game/state';
+import type { PlacedItem } from '../game/types';
 import { faceSvg, glassesIcon, starRow } from './art';
 import * as sfx from './audio';
-import { button, clear, h } from './dom';
+import { button, clear, confirmButton, enterLabel, h, steady } from './dom';
 import { Hall } from './hall';
 import { renderStep, ruleFor, type PanelApi } from './panel';
-import { openNote, openReport } from './report';
+import { recountView } from './recount';
+import { modalOpen, openNote, openReport } from './report';
 
 /** Below this height (a phone browser with its address bar) the hall gives way to the queue strip. Keep in sync with style.css. */
 const SHORT_SCREEN = 760;
 /** A second tap this soon after a new screen appeared was meant for the old one. */
 const DOUBLE_TAP_MS = 250;
+/** The same in the same place, where a slow double tap lands: nobody has read the new screen by then. */
+const SAME_PLACE_MS = 400;
+const SAME_PLACE_PX = 48;
+/** The screen that appears within this time after a tap or a key was called by it. */
+const OWN_TAP_MS = 300;
+/** Reading time of a message: a long explanation stays longer. */
+const TOAST_MS = 2600;
+const TOAST_MS_PER_CHAR = 70;
 const EMPTY_HALL = startLayout();
+const EXAM_SIZE = 5;
 
 type Screen = 'title' | 'morning' | 'shift' | 'reconcile' | 'results' | 'evening' | 'build' | 'final';
 
@@ -43,15 +54,24 @@ export class App {
   private hintText: string | null = null;
   private hintEl: HTMLElement | null = null;
   private setGhost: ((v: string) => void) | null = null;
-  private summary: DaySummary | null = null;
-  private reconcile: Reconcile | null = null;
+  /** what was said at the very end of an operation: it goes to the result card, not into a vanishing message */
+  private lastWords: Feedback[] = [];
+  /** clients who have walked out today and are already announced */
+  private leftSeen = 0;
+  /** messages that wait until nothing else is on the screen */
+  private later: string[] = [];
+  /** the shop: an item picked in the list, or one bought today that may be returned */
   private buildSel: string | null = null;
+  private returning: PlacedItem | null = null;
   private hover: { x: number; y: number } | null = null;
   private t = 0;
   private showingResult: string | null = null;
   private topKey = '';
-  /** when the panel was last replaced: a fast second tap must not land on the next screen */
+  /** when the panel was last replaced and by what (null: by itself): the second half of a double tap or key press must not land on the next screen */
   private panelAt = 0;
+  private panelBy: 'tap' | 'key' | null = null;
+  private panelTap = { x: 0, y: 0 };
+  private lastTap = { x: 0, y: 0, at: -Infinity };
   private view = '';
   /** rings of the waiting clients: replaces the hall on short screens while someone is at the window */
   private queue = h('div.queue-strip');
@@ -59,6 +79,7 @@ export class App {
   private visorBtn: HTMLButtonElement | null = null;
   /** focus came from the Tab key: Enter/Space then belong to the focused button */
   private tabbing = false;
+  private lastPress = { key: '', at: -Infinity };
   private ruleCounted = new Set<string>();
   private tornBundleDone = false;
   timeScale = 1;
@@ -67,7 +88,12 @@ export class App {
   private log: PlayLog = loadLog(safeStorage()) ?? emptyLog(deviceLabel());
   private pend: { id: string; steps: Record<string, number>; sec: number; hints: number } | null = null;
   private reconStart = 0;
+  private reconHints = 0;
   private logSavedAt = 0;
+  /** false: the browser keeps nothing, the report lives in the memory of this tab */
+  private logKept = true;
+  /** another tab may have played on while this one was out of sight */
+  private checkTabs = false;
 
   constructor(root: HTMLElement) {
     this.top = h('header.topbar');
@@ -83,26 +109,44 @@ export class App {
     new ResizeObserver(() => this.hall.resize()).observe(this.hallWrap);
     window.addEventListener('keydown', (e) => this.onKeyDown(e));
     window.addEventListener('pointerdown', () => (this.tabbing = false), true);
-    this.panel.addEventListener(
-      'click',
-      (e) => {
-        if (e.isTrusted && e.detail > 0 && performance.now() - this.panelAt < DOUBLE_TAP_MS) {
-          e.stopPropagation();
-          e.preventDefault();
-        }
-      },
-      true,
-    );
+    window.addEventListener('pointerup', (e) => (this.lastTap = { x: e.clientX, y: e.clientY, at: performance.now() }), true);
+    // a clicked button must not keep the focus: the next Enter or Space belongs to the step, not to it
+    window.addEventListener('click', (e) => {
+      const el = document.activeElement;
+      if (e.detail > 0 && el instanceof HTMLElement && el.matches('#app button, #app summary')) el.blur();
+    });
+    // a tap counts by the moment the finger came down
+    let down = { x: 0, y: 0, at: -Infinity };
+    for (const type of ['pointerdown', 'pointerup', 'click'] as const) {
+      this.panel.addEventListener(
+        type,
+        (e) => {
+          if (!e.isTrusted || (type === 'click' && (e as MouseEvent).detail === 0)) return; // a script or a key
+          if (type === 'pointerdown') down = { x: (e as MouseEvent).clientX, y: (e as MouseEvent).clientY, at: performance.now() };
+          if (this.strayTap(down)) {
+            e.stopPropagation();
+            if (type === 'click') e.preventDefault();
+          }
+        },
+        true,
+      );
+    }
     this.hall.canvas.addEventListener('pointermove', (e) => {
       // a finger has no hover: on a phone the free cells are marked instead
       this.hover = this.screen === 'build' && e.pointerType === 'mouse' ? this.hall.cellAt(e.clientX, e.clientY) : null;
     });
     this.hall.canvas.addEventListener('pointerleave', () => (this.hover = null));
+    const cellTap = steady((key: string) => {
+      const [x, y] = key.split(',').map(Number);
+      this.buildClick(x ?? 0, y ?? 0);
+    });
     this.hall.canvas.addEventListener('click', (e) => {
       if (this.screen !== 'build') return;
       const c = this.hall.cellAt(e.clientX, e.clientY);
-      if (c) this.buildClick(c.x, c.y);
+      if (c) cellTap(`${c.x},${c.y}`);
     });
+    for (const type of ['storage', 'pageshow']) window.addEventListener(type, () => (this.checkTabs = true));
+    document.addEventListener('visibilitychange', () => (this.checkTabs = true));
     requestAnimationFrame(() => this.hall.resize());
     this.showTitle();
     let last = performance.now();
@@ -115,8 +159,29 @@ export class App {
     requestAnimationFrame(loop);
   }
 
+  /** The panel shows something else now: remember which tap has done it. */
+  private panelChanged(): void {
+    this.panelAt = performance.now();
+    const last = Math.max(this.lastTap.at, this.lastPress.at);
+    this.panelBy = this.panelAt - last >= OWN_TAP_MS ? null : last === this.lastTap.at ? 'tap' : 'key';
+    this.panelTap = this.lastTap;
+  }
+
+  /** Was this tap meant for the screen that has just gone? */
+  private strayTap(down: { x: number; y: number; at: number }): boolean {
+    const since = down.at - this.panelAt;
+    if (since < 0) return true;
+    if (this.panelBy === 'key') return false; // one hand on the keys, the other on the mouse: this click is for the new screen
+    const byTap = this.panelBy === 'tap'; // otherwise the screen has changed by itself, and any finger may be on its way to the old one
+    if (byTap && Math.hypot(down.x - this.panelTap.x, down.y - this.panelTap.y) < SAME_PLACE_PX) return since < SAME_PLACE_MS;
+    if (since >= DOUBLE_TAP_MS) return false;
+    // a quick tap in another place is a quick cashier: the first digit at the window or "Исправить" under a line of the journal must not be lost.
+    // Nobody hurries on the other screens, and a stray tap there may end the day
+    return !byTap || (this.screen !== 'shift' && this.screen !== 'reconcile');
+  }
+
   private onKeyDown(e: KeyboardEvent): void {
-    if (document.querySelector('.modal')) return; // the note or the report is open: the game must not hear keys
+    if (modalOpen()) return; // the note or the report is open: the game must not hear keys
     if (e.key === 'Tab') this.tabbing = true;
     if (e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement) return;
     const press = e.key === 'Enter' || e.key === ' ';
@@ -124,10 +189,21 @@ export class App {
       if (press) e.preventDefault(); // a held key must not confirm several screens in a row
       return;
     }
+    // the same key pressed twice in a hurry was meant for the screen that has just gone; so was any key if the screen has changed by itself.
+    // A digit typed into the new field is not: "1" chooses the rate, and the next "1" begins the sum. It can be seen and erased
+    const now = performance.now();
+    const typed = /^\d$/.test(e.key) && this.screen === 'shift' && this.shift?.session?.step.t === 'enter';
+    if (!typed && now - this.panelAt < DOUBLE_TAP_MS && (!this.panelBy || (this.panelBy === 'key' && e.key === this.lastPress.key))) {
+      e.preventDefault();
+      return;
+    }
+    this.lastPress = { key: e.key, at: now };
     const el = document.activeElement;
     if (press && this.tabbing && el instanceof HTMLElement && el.matches('button, summary')) return;
-    if (this.keyHandler?.(e)) e.preventDefault();
-    else if (e.code === 'KeyV' && this.screen === 'shift') this.useVisor();
+    if (this.keyHandler?.(e)) {
+      e.preventDefault();
+      this.tabbing = false; // the player types now: the next Enter belongs to the step, not to the focused button
+    } else if (e.code === 'KeyV' && this.screen === 'shift') this.useVisor();
   }
 
   /** Enter presses this button (screens with one obvious way forward). */
@@ -142,7 +218,8 @@ export class App {
 
   // ---------------- frame ----------------
   private frame(dt: number): void {
-    if (document.querySelector('.modal')) return; // tester's note/report is open: the game waits
+    if (modalOpen()) return; // tester's note/report is open: the game waits
+    if (this.checkTabs) this.followOtherTab();
     this.t += dt;
     const sh = this.shift;
     this.trackPlay(dt, sh);
@@ -151,19 +228,23 @@ export class App {
     if (this.root.dataset['screen'] !== this.screen) this.root.dataset['screen'] = this.screen;
     if (sh && this.screen === 'shift') {
       sh.tick(dt * this.timeScale);
+      this.announceLeavers(sh);
       if (sh.phase === 'over' && !sh.session && !this.showingResult) {
         this.goReconcile();
         return;
       }
-      const key = sh.session ? `s|${sh.session.client.id}|${stepKey(sh.session)}` : `${sh.phase}|idle|${sh.waiting.length > 0}|${sh.doorsClosed}`;
+      const key = sh.session ? `s|${sh.session.client.id}|${sh.session.rev}` : `${sh.phase}|idle|${sh.waiting.length > 0}|${sh.doorsClosed}|${sh.moreToCome}|${sh.examResults.length}`;
       if (!this.showingResult && key !== this.lastKey) {
         this.lastKey = key;
         this.renderShift();
       }
       const q = this.panel.querySelector('[data-queue]');
       if (q) q.textContent = String(sh.waiting.length);
+      const who = this.panel.querySelector('[data-next]');
+      if (who && who.textContent !== nextTicket(sh)) who.textContent = nextTicket(sh);
       this.renderQueue(sh);
     }
+    if (this.later.length && !this.toasts.childElementCount) this.toast(this.later.shift() ?? '', 'warn');
     this.renderTop();
     const layout = this.st?.layout ?? EMPTY_HALL;
     const entries = sh && (this.screen === 'shift' || this.screen === 'reconcile') ? sh.entries : [];
@@ -174,11 +255,28 @@ export class App {
       build: this.screen === 'build',
       preview,
       showCozy: this.screen === 'build',
-      allowed: sel ? (x, y) => { const a = anchorFor(sel, x, y); return canPlace(layout, sel, a.x, a.y).ok; } : null,
+      allowed: sel && item(sel).w ? (x, y) => { const a = anchorFor(sel, x, y); return canPlace(layout, sel, a.x, a.y).ok; } : null,
       boardText: sh?.current ? sh.current.client.ticket : '— — —',
+      next: this.screen === 'shift' ? (sh?.next ?? null) : null,
       lampFixed: layout.some((p) => p.id === 'lamp'),
       t: this.t,
     });
+  }
+
+  /** A client who gives up says so: the hall is hidden while someone is at the window. */
+  private announceLeavers(sh: Shift): void {
+    const gone = sh.results.filter((r) => r.left);
+    for (const r of gone.slice(this.leftSeen)) {
+      this.logLeaver(sh.plan.day, r);
+      this.later.push(`Клиент ${r.ticket} не дождался и ушёл`);
+      sfx.leave();
+    }
+    if (gone.length !== this.leftSeen) this.persistLog();
+    this.leftSeen = gone.length;
+  }
+
+  private logLeaver(day: number, r: ServeResult): void {
+    this.log.clients.push({ day, ticket: r.ticket, op: r.op, sec: 0, steps: {}, stars: 1, reasons: [], hints: 0, slips: 0, hidden: [], noticed: false, left: true });
   }
 
   private renderTop(): void {
@@ -186,7 +284,9 @@ export class App {
     const sh = this.shift;
     const inShift = !!sh && this.screen === 'shift';
     const clock = !st ? '' : inShift ? fmtClock(sh.clock) : this.screen === 'title' ? '' : this.screen === 'morning' ? '08:30' : fmtClock(dayPlan(st.day).close + (this.screen === 'reconcile' ? 0 : 30));
-    const fund = st ? st.fund + (sh && (inShift || this.screen === 'reconcile') ? sh.results.reduce((a, r) => a + r.income, 0) : 0) : 0;
+    // money earned in the unfinished day counts everywhere, on the title screen too
+    const today = this.screen === 'title' ? st?.shift?.results : inShift || this.screen === 'reconcile' ? sh?.results : null;
+    const fund = st ? st.fund + (today ?? []).reduce((a, r) => a + r.income, 0) : 0;
     const key = st ? [st.day, clock, halfStars(st.stars), fund].join('|') : 'none';
     if (key === this.topKey) return; // called every frame: touch the page only when something changed
     this.topKey = key;
@@ -219,22 +319,31 @@ export class App {
     // one message once, at most two on screen: the hall must stay visible
     for (const old of Array.from(this.toasts.children)) if (old.textContent === text) old.remove();
     const max = window.innerHeight < SHORT_SCREEN && this.root.classList.contains('serving') ? 1 : 2;
-    while (this.toasts.children.length >= max) this.toasts.firstElementChild?.remove();
+    const trouble = kind === 'bad' || kind === 'warn';
+    while (this.toasts.childElementCount >= max) {
+      // praise and small talk never push an explanation off the screen
+      const old = trouble ? this.toasts.firstElementChild : this.toasts.querySelector('.ok, .info');
+      if (!old) return;
+      old.remove();
+    }
     const t = h(`div.toast.${kind}` as 'div', {}, text);
     this.toasts.append(t);
-    window.setTimeout(() => t.classList.add('out'), 2600);
-    window.setTimeout(() => t.remove(), 3200);
+    const ms = Math.max(TOAST_MS, text.length * TOAST_MS_PER_CHAR);
+    window.setTimeout(() => t.classList.add('out'), ms);
+    window.setTimeout(() => t.remove(), ms + 600);
   }
 
   private setPanel(...children: (HTMLElement | null)[]): void {
     this.keyHandler = null;
     const s = this.screen === 'shift' ? this.shift?.session : null;
-    const view = [this.screen, this.st?.day ?? 0, this.shift?.phase ?? '', s?.client.id ?? '', s?.step.t ?? '', this.showingResult ?? ''].join('|');
-    if (view !== this.view) this.panelAt = performance.now(); // a redraw of the same screen keeps listening
+    const view = [this.screen, this.st?.day ?? 0, this.shift?.phase ?? '', s?.client.id ?? '', s?.rev ?? '', this.showingResult ?? ''].join('|');
+    const same = view === this.view;
+    const at = this.panel.scrollTop;
     this.view = view;
+    if (!same) this.panelChanged(); // a redraw of the same screen keeps listening
     clear(this.panel);
     this.panel.append(...(children.filter(Boolean) as HTMLElement[]));
-    this.panel.scrollTop = 0;
+    this.panel.scrollTop = same ? at : 0; // the list does not jump when one card in it changes
   }
 
   // ---------------- playtest log ----------------
@@ -254,7 +363,22 @@ export class App {
 
   private persistLog(): void {
     this.logSavedAt = this.log.playSec;
-    saveLog(safeStorage(), this.log);
+    this.logKept = saveLog(safeStorage(), this.log);
+  }
+
+  /** The report belongs to the phone, not to a tab: take over what another tab has added to it. */
+  private syncLog(): void {
+    if (this.logKept) this.log = loadLog(safeStorage()) ?? emptyLog(deviceLabel());
+  }
+
+  /** Two tabs with one game: the one that has fallen behind must not write its old day over the newer one. */
+  private followOtherTab(): void {
+    this.checkTabs = false;
+    if (!changedElsewhere()) return;
+    const playing = this.screen !== 'title';
+    this.syncLog();
+    this.showTitle();
+    if (playing) this.toast('Игра шла дальше в другой вкладке: здесь последнее сохранение', 'info');
   }
 
   private logPurchases(): void {
@@ -279,12 +403,13 @@ export class App {
       this.log.notes.push({ day, where, text });
       this.persistLog();
       this.toast('Заметка сохранена в отчёт', 'ok');
-    });
+    }, () => this.showReport());
   }
 
   private showReport(): void {
     this.persistLog();
     openReport(this.log, () => {
+      this.shift = null;
       wipe();
       safeStorage()?.removeItem(LOG_KEY);
       this.log = emptyLog(deviceLabel());
@@ -293,11 +418,11 @@ export class App {
   }
 
   /** Autosave: the finished part of the day survives a closed or reloaded tab. */
-  private saveShift(): void {
-    if (!this.st || !this.shift) return;
+  private saveShift(): boolean {
+    if (!this.st || !this.shift) return false;
     this.st.shift = this.shift.save();
     this.st.today = this.todaysOutcomes;
-    save(this.st);
+    return save(this.st);
   }
 
   // ---------------- title ----------------
@@ -305,42 +430,47 @@ export class App {
     this.screen = 'title';
     this.shift = null;
     this.showingResult = null;
+    this.later = [];
     const saved = load();
     this.st = saved;
-    const calm = h('input', { type: 'checkbox', id: 'calm' }) as HTMLInputElement;
-    const mute = h('input', { type: 'checkbox', id: 'mute' }) as HTMLInputElement;
+    const calm = h('input', { type: 'checkbox', id: 'calm', 'data-test': 'calm' }) as HTMLInputElement;
+    const mute = h('input', { type: 'checkbox', id: 'mute', 'data-test': 'mute' }) as HTMLInputElement;
+    calm.checked = saved?.calm ?? false;
+    mute.checked = saved?.muted ?? false;
+    const settle = (st: GameState): void => {
+      st.calm = calm.checked;
+      st.muted = mute.checked;
+      sfx.setMuted(st.muted);
+    };
     this.setPanel(
       h(
         'div.card.title-card',
         {},
         h('h1', {}, 'Касса'),
-        h('p.lead', {}, 'Ты — новый кассир маленького отделения в ташкентском массиве «Ялпизобод». Считай, проверяй, помогай людям — и вечером перестраивай зал на заработанное.'),
-        h('div.actions.col', {}, saved ? button(`Продолжить · день ${saved.day}`, () => this.resume(saved), 'primary', { 'data-test': 'continue' }) : null, this.newGameButton(saved, () => this.newGame(calm.checked, mute.checked))),
+        h('p.lead', {}, 'Ты — кассир-стажёр в маленьком отделении ташкентского массива «Ялпизобод». Считай, проверяй, помогай людям — и вечером перестраивай зал на заработанное.'),
+        h(
+          'div.actions.col',
+          {},
+          saved
+            ? button(`Продолжить · день ${saved.day}`, () => {
+                const latest = load(); // the title may have been open for a long time
+                this.syncLog();
+                if (!latest) return this.showTitle();
+                settle(latest);
+                this.resume(latest);
+              }, 'primary', { 'data-test': 'continue' })
+            : null,
+          // with a saved game the first press only asks: a stray tap must not wipe someone's week
+          saved ? confirmButton('Новая игра', 'Точно? Эта неделя сотрётся. Нажми ещё раз', () => this.newGame(settle), '', { 'data-test': 'new' }) : button('Новая игра', () => this.newGame(settle), 'primary', { 'data-test': 'new' }),
+        ),
         this.log.clients.length || this.log.notes.length ? button('Отчёт о прохождении', () => this.showReport(), 'ghosty', { 'data-test': 'report' }) : null,
-        h('label.opt', { for: 'calm' }, calm, ' Спокойный режим — очередь терпеливее, без норматива'),
+        h('label.opt', { for: 'calm' }, calm, ' Спокойный режим — люди ждут дольше, без оценки за скорость'),
         h('label.opt', { for: 'mute' }, mute, ' Без звука'),
-        h('p.fine', {}, 'Прототип первой недели. Все пороги и курсы — игровые, в жизни правила длиннее. Название банка и графика — после согласования с банком.'),
+        h('p.fine', {}, 'Прототип первой недели. Банк, правила и курсы — игровые, в жизни всё строже.'),
         h('p.fine', { 'data-test': 'build-id' }, `Сборка ${__BUILD__}`),
       ),
     );
     this.enterPresses(saved ? '[data-test="continue"]' : '[data-test="new"]');
-  }
-
-  /** With a saved game the first tap only asks: a stray tap must not wipe someone's week. */
-  private newGameButton(saved: GameState | null, start: () => void): HTMLButtonElement {
-    let armed = !saved;
-    const b = button('Новая игра', () => {
-      if (armed) return start();
-      armed = true;
-      b.textContent = `Точно? День ${saved?.day ?? 1} сотрётся. Нажми ещё раз`;
-      b.classList.add('danger');
-      window.setTimeout(() => {
-        armed = false;
-        b.textContent = 'Новая игра';
-        b.classList.remove('danger');
-      }, 4000);
-    }, saved ? '' : 'primary', { 'data-test': 'new' });
-    return b;
   }
 
   /** Continue where the save stopped: in the middle of the shift, in the evening, or in the morning. */
@@ -352,24 +482,27 @@ export class App {
     }
     this.st = st;
     noteBuild(this.log, __BUILD__);
-    sfx.setMuted(st.muted);
     this.lastKey = '';
     if (midDay) {
       this.todaysOutcomes = st.today ?? [];
       this.shift = Shift.restore(st, midDay);
+      const gone = this.shift.results.filter((r) => r.left);
+      this.leftSeen = gone.length;
+      this.later = [];
+      forgetUnsaved(this.log, st.day, gone.map((r) => r.ticket));
+      for (const r of gone) if (!this.log.clients.some((c) => c.left && c.day === st.day && c.ticket === r.ticket)) this.logLeaver(st.day, r);
       this.screen = 'shift';
       this.toast('Продолжаем с последнего клиента', 'info');
     } else this.goEvening();
   }
 
-  private newGame(calm: boolean, muted: boolean): void {
+  private newGame(settle: (st: GameState) => void): void {
+    this.syncLog();
     wipe();
     this.log.runs++;
     this.persistLog();
-    const seed = Math.floor(Math.random() * 1e9);
-    const st = newGame(seed);
-    st.calm = calm;
-    st.muted = muted;
+    const st = newGame(Math.floor(Math.random() * 1e9));
+    settle(st);
     this.startDay(st);
   }
 
@@ -377,7 +510,6 @@ export class App {
   private startDay(st: GameState): void {
     this.st = st;
     noteBuild(this.log, __BUILD__);
-    sfx.setMuted(st.muted);
     this.shift = null;
     this.screen = 'morning';
     this.todaysOutcomes = morningOutcomes(st);
@@ -391,15 +523,15 @@ export class App {
     if (!st) return;
     const plan = dayPlan(st.day);
     const cards: HTMLElement[] = [];
-    cards.push(h('div.card.plan', {}, h('div.kicker', {}, `Утро · ${dayLabel(st.day)}`), h('h2', {}, `День ${st.day}`), h('p', {}, plan.note), plan.task ? h('p.task', {}, 'Задача дня: ', h('b', {}, plan.task)) : null));
-    for (const o of this.todaysOutcomes) cards.push(h(`div.card.outcome.${o.fund < 0 || o.score < 0 ? 'bad' : 'good'}` as 'div', {}, h('div.kicker', {}, 'Итог прошлых решений'), h('p', {}, o.text)));
+    cards.push(h('div.card.plan', {}, h('div.kicker', {}, `Утро · ${dayLabel(st.day)}`), h('h2', {}, `День ${st.day}`), h('p', {}, plan.note), plan.task ? h('p.task', {}, 'Задача дня: ', h('b', {}, plan.task.text)) : null));
+    for (const o of this.todaysOutcomes) cards.push(h(`div.card.outcome.${o.fund < 0 || o.score < 0 ? 'bad' : 'good'}` as 'div', {}, h('div.kicker', {}, 'Итог прошлых решений'), h('p', {}, o.text, o.fund < 0 ? ` Из фонда удержали ${fmtSum(-o.fund)}.` : '')));
     if (st.day === 1 && st.passwordChanged === null) {
       cards.push(
         h(
           'div.card.story',
           {},
           h('p', {}, 'Заместитель управляющего Бахтиёр Аброрович тепло жмёт руку: «Вот логин, пароль временный. Потом поменяешь».'),
-          h('p.sys', {}, 'Система: «Смените временный пароль».'),
+          h('p.sys', {}, 'Система: «Временный пароль пора сменить».'),
           h('div.choices', {}, button('Сменить сейчас', () => this.password(true), 'choice', { 'data-test': 'pw-change' }), button('Позже', () => this.password(false), 'choice ghosty', { 'data-test': 'pw-later' })),
         ),
       );
@@ -414,10 +546,11 @@ export class App {
       );
       cards.push(h('div.card', {}, h('div.kicker', {}, 'Набор купюр в ящик'), h('div.choices.col', {}, ...presetBtns)));
       if (plan.ops.includes('exchange')) cards.push(h('div.card', {}, h('div.kicker', {}, 'Курсы на табло (условные)'), h('p', {}, `Доллар: покупка ${fmt(USD_BUY)} · продажа ${fmt(USD_SELL)}`)));
-      if (!plan.tornBundle || this.tornBundleDone) cards.push(h('div.actions.dock', {}, button('Открыть двери', () => this.openDoors(), 'primary big', { 'data-test': 'open' })));
+      if (!plan.tornBundle || this.tornBundleDone) cards.push(h('div.actions.dock', {}, button(enterLabel('Открыть двери'), () => this.openDoors(), 'primary big', { 'data-test': 'open' })));
     }
     this.setPanel(...cards);
     this.enterPresses('[data-test="open"]');
+    this.panelChanged(); // the same morning, but other buttons are under the finger now
   }
 
   private password(change: boolean): void {
@@ -425,20 +558,20 @@ export class App {
     this.st.passwordChanged = change;
     if (change) {
       this.st.xp += 20;
-      this.toast('Карточка «Пароль знаешь только ты» — +20 опыта', 'ok');
-    } else this.toast('Система напомнит ещё раз', 'info');
+      this.toast('Теперь пароль знаешь только ты: +20 опыта', 'ok');
+    } else this.toast('Хорошо, сменишь потом', 'info');
     this.renderMorning();
   }
 
   private tornBundleCard(): HTMLElement {
-    const card = h('div.card.story', {}, h('div.kicker', {}, 'Хранилище'), h('p', {}, 'Корешок 100 × 1 000 из хранилища: бандероль надорвана.'), h('p.rule', {}, 'П15. Целой бандероли верим; надорванную пересчитываем машинкой.'));
+    const card = h('div.card.story', {}, h('div.kicker', {}, 'Хранилище'), h('p', {}, `Из хранилища принесли пачку: 100\u00a0купюр по ${fmt(1000)}. Бумажная лента на ней надорвана.`), h('p.rule', {}, 'Лента на пачке цела — верим. Надорвана — считаем машинкой.'));
     const res = h('div');
     const lock = (): void => card.querySelectorAll<HTMLButtonElement>('.choices button').forEach((b) => (b.disabled = true));
     card.append(
-      h('div.choices', {}, button('Принять по бандероли', () => {
+      h('div.choices', {}, button('Поверить ленте', () => {
         lock();
-        res.replaceChildren(h('p.bad', {}, 'Вечером на сверке не хватит 1 000. Пересчитаем всё же машинкой.'));
-        this.after(1400, () => this.tornCount(res));
+        res.replaceChildren(h('p.bad', {}, 'Лента надорвана — верить ей нельзя. Считаем машинкой.'));
+        this.after(1800, () => this.tornCount(res));
       }, 'choice ghosty', { 'data-test': 'torn-trust' }), button('Пересчитать машинкой', () => {
         lock();
         this.tornCount(res);
@@ -452,9 +585,9 @@ export class App {
     sfx.rustle(1.0);
     res.replaceChildren(h('p', {}, '…'));
     this.after(1000, () => {
-      res.replaceChildren(h('p', {}, 'Машинка: 99 × 1 000 = 99 000. Не хватает 1 000.'), button('Составить акт и вернуть корешок', () => {
+      res.replaceChildren(h('p', {}, `Машинка: 99 × ${fmt(1000)} = ${fmt(99000)}. Не хватает ${fmt(1000)}.`), button('Составить акт и вернуть пачку', () => {
         this.tornBundleDone = true;
-        this.toast('Акт составлен: недостача в корешке — не твоя', 'ok');
+        this.toast('Акт составлен: за эту тысячу отвечаешь не ты', 'ok');
         if (this.st) this.st.xp += 15;
         this.renderMorning();
       }, 'primary', { 'data-test': 'torn-act' }));
@@ -471,6 +604,8 @@ export class App {
     this.shift = new Shift(this.st, this.preset);
     this.screen = 'shift';
     this.lastKey = '';
+    this.leftSeen = 0;
+    this.later = [];
     this.ghost = null;
     this.hintText = null;
     this.saveShift();
@@ -482,21 +617,23 @@ export class App {
     return {
       act: (fn) => {
         const s = sh.session;
-        const before = s?.feedback.length ?? 0;
+        if (!s) return;
+        const said = s.feedback.length;
+        const rev = s.rev;
         fn();
-        this.ghost = null;
-        this.hintText = null;
-        if (s) {
-          for (const f of s.feedback.slice(before)) {
-            this.toast(f.text, f.kind);
-            if (f.kind === 'bad') sfx.bad();
-            if (f.kind === 'ok') sfx.chime();
-          }
+        const fresh = s.feedback.slice(said);
+        // a refused input changes nothing on the screen: digits, hint and tray stay
+        if (s.rev !== rev) {
+          this.ghost = null;
+          this.hintText = null;
         }
-        this.lastKey = '';
+        if (s.done) this.lastWords = fresh;
+        else for (const f of fresh) this.toast(f.text, f.kind);
+        if (fresh.some((f) => f.kind === 'bad')) sfx.bad();
+        else if (fresh.some((f) => f.kind === 'ok')) sfx.chime();
       },
       ghost: this.ghost,
-      stock: sh.ledger.drawer,
+      stock: sh.session?.ledger.drawer ?? {},
       onKey: (fn) => {
         this.keyHandler = fn;
       },
@@ -511,9 +648,10 @@ export class App {
     const st = this.st;
     if (!sh || !st) return;
     if (sh.phase === 'lunch') {
-      this.saveShift();
+      const kept = this.saveShift();
+      const gain = sh.lunchCharge;
       this.setPanel(
-        h('div.card.lunch', {}, h('div.kicker', {}, '13:00 · Обед'), h('h2', {}, 'Сохранено'), h('p', {}, 'Мавлюда-опа: «Посиди спокойно — и твоя штука подзарядится».'), sh.visorOn ? h('p', {}, 'Визор: +30 заряда.') : null, h('div.actions', {}, button('Продолжить', () => {
+        h('div.card.lunch', {}, h('div.kicker', {}, 'Перерыв'), h('h2', {}, 'Обед'), h('p', {}, 'Мавлюда\u2011опа: «Посиди спокойно — заодно и очки подзарядятся».'), sh.visorOn ? h('p', {}, gain ? `Визор: +${gain}% заряда.` : 'Визор заряжен полностью.') : null, h('p.muted', {}, kept ? 'Игра сохранена.' : 'Браузер не даёт сохранить игру: не закрывай вкладку.'), h('div.actions', {}, button(enterLabel('Продолжить'), () => {
           sh.finishLunch();
           this.saveShift();
           this.lastKey = '';
@@ -526,15 +664,21 @@ export class App {
     if (!s) {
       const waiting = sh.waiting.length;
       const exam = sh.phase === 'exam';
-      const next = button(h('span', {}, exam ? 'Следующая ситуация' : 'Следующий', h('kbd', {}, 'Enter')), () => {
+      const label = exam ? enterLabel('Следующая ситуация') : h('span', {}, 'Следующий', h('span', { 'data-next': '1' }, nextTicket(sh)), h('kbd', {}, 'Enter'));
+      const next = button(label, () => {
         if (sh.callNext()) {
           sfx.ding();
           this.lastKey = '';
         }
       }, 'primary big', { 'data-test': 'next', ...(waiting || exam ? {} : { disabled: true }) });
       const info = exam
-        ? h('div.card.exam', {}, h('div.kicker', {}, 'Экзамен'), h('p', {}, 'Пять ситуаций недели — по одной на каждое действие. Провалить нельзя: ошибка стоит только опыта.'))
-        : h('div.card.idle', {}, h('p', {}, 'В очереди: ', h('b', { 'data-queue': '1' }, String(waiting))), waiting ? h('p.muted', {}, 'Цвет кольца над человеком — его терпение.') : h('p.muted', {}, sh.doorsClosed ? 'Двери закрыты.' : 'Зал пуст — ждём клиентов.'));
+        ? h('div.card.exam', {}, h('div.kicker', {}, `Экзамен · пройдено ${sh.examResults.length} из ${EXAM_SIZE}`), h('p', {}, 'Пять клиентов подряд — всё, что было за неделю. Провалить нельзя: за каждый верный ответ дают опыт. Касса здесь учебная, на вечернюю сверку она не влияет.'))
+        : h(
+            'div.card.idle',
+            {},
+            h('p', {}, 'В очереди: ', h('b', { 'data-queue': '1' }, String(waiting))),
+            h('p.muted', {}, waiting ? (sh.doorsClosed ? 'Двери закрыты. Осталось обслужить тех, кто в зале.' : 'Цвет кольца над человеком — его терпение.') : sh.moreToCome ? 'Зал пуст — ждём клиентов.' : sh.plan.exam ? 'Клиентов на сегодня больше нет. Сейчас будет экзамен.' : 'Клиентов на сегодня больше нет — закрываемся.'),
+          );
       this.setPanel(info, h('div.actions', {}, next));
       this.enterPresses('[data-test="next"]');
       return;
@@ -544,6 +688,27 @@ export class App {
       return;
     }
     const c = s.client;
+    // the memo: open for the first few times, later (or where it does not fit) behind the "?" button
+    const rule = ruleFor(s);
+    const ruleEl = rule ? h('div.rule', { 'data-test': 'rule' }, rule.text) : null;
+    const help = rule ? button('?', () => showRule(ruleEl?.hidden === true), 'help', { 'data-test': 'help', title: 'Правило', 'aria-label': 'Правило' }) : null;
+    const showRule = (on: boolean): void => {
+      if (!ruleEl || !help) return;
+      ruleEl.hidden = !on;
+      help.setAttribute('aria-expanded', String(on));
+      if (on) this.panel.scrollTop = 0;
+    };
+    let fresh = false;
+    if (rule) {
+      const mark = `${c.id}:${rule.key}`;
+      fresh = rule.always || this.ruleCounted.has(mark) || st.rulesSeen.filter((k) => k === rule.key).length < (window.innerHeight < SHORT_SCREEN ? 2 : 5);
+      if (fresh && !this.ruleCounted.has(mark)) {
+        this.ruleCounted.add(mark);
+        st.rulesSeen.push(rule.key);
+      }
+    }
+    if (ruleEl) ruleEl.hidden = !fresh;
+    if (help) help.hidden = fresh;
     const header = h(
       'div.client',
       {},
@@ -551,42 +716,50 @@ export class App {
       h(
         'div.who',
         {},
-        h('div.who-top', {}, h('span.ticket', {}, c.ticket, c.exam ? ' · экзамен' : '', ' · ', OP_LABEL[c.op]), this.makeVisorBtn(sh)),
+        h('div.who-top', {}, h('span.ticket', {}, c.ticket, c.exam ? ' · экзамен' : '', ' · ', OP_LABEL[c.op]), help, this.makeVisorBtn(sh)),
         h('div.bubble', {}, s.step.t === 'greet' ? s.step.line : s.request()),
       ),
     );
-    const rule = ruleFor(s);
-    let ruleEl: HTMLElement | null = null;
-    if (rule) {
-      const seen = st.rulesSeen.filter((k) => k === rule.key).length;
-      const mark = `${c.id}:${rule.key}`;
-      if (seen < (window.innerHeight < SHORT_SCREEN ? 2 : 5) || this.ruleCounted.has(mark)) {
-        ruleEl = h('div.rule', {}, rule.text);
-        if (!this.ruleCounted.has(mark)) {
-          this.ruleCounted.add(mark);
-          st.rulesSeen.push(rule.key);
-        }
-      } else ruleEl = h('details.rule.folded', {}, h('summary', {}, '?'), rule.text);
-    }
     this.setGhost = null;
     this.hintEl = h('div.hint', { 'aria-live': 'polite', hidden: !this.hintText }, this.hintText ?? '');
     this.keyHandler = null;
     const widget = renderStep(s, this.panelApi(sh));
     const kh = this.keyHandler;
-    this.setPanel(header, this.hintEl, ruleEl, widget);
+    this.setPanel(header, this.hintEl, this.visorIntro(sh, s), ruleEl, widget);
     this.keyHandler = kh;
-    this.panel.scrollTop = this.panel.scrollHeight; // if it does not fit, the work area matters more than the header
+    // a memo cut in half helps nobody: without room for it the button takes its place and calls attention to itself
+    if (fresh && ruleEl && help && this.panel.scrollHeight - this.panel.clientHeight > 2) {
+      ruleEl.hidden = true;
+      help.hidden = false;
+      help.classList.add('new');
+      help.append(h('span', {}, ' Правило'));
+    }
+    // if it still does not fit, the work area matters more than the top (on a phone lying on its side only the widget scrolls)
+    if (getComputedStyle(widget).overflowY === 'auto') widget.scrollTop = widget.scrollHeight;
+    else this.panel.scrollTop = this.panel.scrollHeight;
+  }
+
+  /** The button with the glasses appears on day 2 without a word: its first two clients come with an explanation. */
+  private visorIntro(sh: Shift, s: OpSession): HTMLElement | null {
+    if (!sh.visorOn || !this.st || s.step.t !== 'greet') return null;
+    const mark = `${s.client.id}:visor`;
+    if (!this.ruleCounted.has(mark)) {
+      if (this.st.rulesSeen.filter((k) => k === 'visor').length >= 2) return null;
+      this.ruleCounted.add(mark);
+      this.st.rulesSeen.push('visor');
+    }
+    return h('div.rule', {}, 'Кнопка с очками — визор. Подскажет на любом шаге, пока есть заряд.');
   }
 
   private makeVisorBtn(sh: Shift): HTMLButtonElement | null {
-    this.visorBtn = sh.visorOn ? button('', () => this.useVisor(), 'visor-btn', { 'data-test': 'visor', title: 'Визор «Ойна-1»: подсказка за заряд', 'aria-label': 'Подсказка визора' }) : null;
+    this.visorBtn = sh.visorOn ? button('', () => this.useVisor(), 'visor-btn', { 'data-test': 'visor', title: 'Визор: подсказка за заряд', 'aria-label': 'Подсказка визора' }) : null;
     this.updateVisorBtn(sh);
     return this.visorBtn;
   }
 
   private updateVisorBtn(sh: Shift): void {
     this.visorBtn?.replaceChildren(glassesIcon(20), h('span', {}, `${Math.round(sh.charge)}%`), h('kbd', {}, 'V'));
-    this.visorBtn?.classList.toggle('off', sh.charge < 10);
+    this.visorBtn?.classList.toggle('off', sh.charge < sh.hintCost());
   }
 
   private renderResult(sh: Shift, s: OpSession): void {
@@ -608,35 +781,53 @@ export class App {
       slips: s.feedback.filter((f) => f.kind === 'bad' || f.kind === 'warn').length,
       hidden: [...s.hidden],
       noticed: s.noticed,
+      ...(s.offended ? { offended: true } : {}),
       ...(r.refused ? { refused: true } : {}),
       ...(s.client.exam ? { exam: true } : {}),
     });
     this.pend = null;
     this.persistLog();
     this.saveShift();
-    const card = h(
-      'div.card.result',
-      {},
-      h('div.kicker', {}, s.client.ticket, ' · ', OP_LABEL[s.client.op], r.refused ? ' · отказ' : ''),
-      h('div.big-stars', {}, starRow(r.stars)),
-      h('div.reasons', {}, ...r.reasons.map((x) => h('span.chip', {}, x))),
-      h('p', {}, `+${fmtSum(r.income)} в копилку отделения · +${r.xp} опыта`),
-    );
-    if (r.stars >= 4) sfx.chime();
-    const next = button(h('span', {}, 'Дальше', h('kbd', {}, 'Enter')), () => {
+    // why the client is unhappy stays here for as long as the player reads
+    const why = s.why.map((t) => h('p.why', {}, t));
+    const words = this.lastWords.filter((f) => !s.why.includes(f.text)).map((f) => h('p.muted', {}, f.text));
+    this.lastWords = [];
+    const card = s.client.exam
+      ? h(
+          'div.card.result',
+          {},
+          h('div.kicker', {}, `Экзамен · ${sh.examResults.length} из ${EXAM_SIZE} · `, OP_LABEL[s.client.op]),
+          h('h2', {}, s.flawless ? 'Верно!' : 'С ошибкой'),
+          ...why,
+          ...s.hidden.map((x) => h('p.why', {}, `${sentence(HIDDEN_LABEL[x])}.`)),
+          ...(s.flawless ? words : []),
+        )
+      : h(
+          'div.card.result',
+          {},
+          h('div.kicker', {}, s.client.ticket, ' · ', OP_LABEL[s.client.op], r.refused ? ' · отказ' : ''),
+          h('div.big-stars', {}, starRow(r.stars)),
+          ...why,
+          h('div.reasons', {}, ...r.reasons.map((x) => h('span.chip', {}, x))),
+          ...words,
+          h('p', {}, `+${fmtSum(r.income)} в фонд · +${r.xp} опыта`),
+        );
+    if (s.client.exam ? s.flawless : r.stars >= 4) sfx.chime();
+    const next = button(enterLabel('Дальше'), () => {
       this.showingResult = null;
       this.lastKey = '';
     }, 'primary', { 'data-test': 'result-ok' });
-    this.setPanel(card, h('div.actions', {}, next));
+    this.setPanel(card, h('div.actions.dock', {}, next));
     this.enterPresses('[data-test="result-ok"]');
   }
 
   private useVisor(): void {
     const sh = this.shift;
-    if (!sh || !sh.session) return;
+    if (!sh || !sh.session || !sh.visorOn) return;
+    const cost = sh.hintCost();
     const hint = sh.useHint();
     if (!hint) {
-      this.toast(sh.visorOn ? 'Мало заряда' : 'Визора пока нет', 'info');
+      this.toast(cost ? `Не хватает заряда: подсказка стоит ${cost}%` : 'Здесь визору нечего подсказать', 'info');
       return;
     }
     // shown in place: a redraw would lose the typed digits, the tray or the counted stack
@@ -649,7 +840,7 @@ export class App {
     }
     this.updateVisorBtn(sh);
     if (hint.ghost) this.setGhost?.(hint.ghost);
-    if (this.pend) this.pend.hints++;
+    if (this.pend && cost) this.pend.hints++; // a second look at a paid hint is free and not a new one
   }
 
   // ---------------- reconciliation ----------------
@@ -657,140 +848,81 @@ export class App {
     const sh = this.shift;
     if (!sh) return;
     this.screen = 'reconcile';
-    this.reconcile = null;
     this.reconStart = this.log.playSec;
-    const sum = sh.drawerSummary();
-    const head = h('div.card', {}, h('div.kicker', {}, `${fmtClock(sh.plan.close)} · Сверка`), h('h2', {}, 'Касса против журнала'), h('p.muted', {}, 'Одно касание — машинка пересчитает весь ящик.'));
-    const out = h('div');
-    const btn = button('Пересчитать всё', () => {
-      btn.remove();
+    this.reconHints = 0;
+    const out = h('div.stack-col');
+    const btn = button(enterLabel('Пересчитать всё'), () => {
+      start.remove();
       sfx.rustle(1.4);
-      out.replaceChildren(h('p', {}, '…'));
-      this.after(1400, () => this.showRecount(out, sum));
+      out.replaceChildren(h('p', {}, 'Машинка считает…'));
+      this.after(1400, () => {
+        if (this.screen === 'reconcile' && this.shift === sh) this.showRecount(sh, out);
+      });
     }, 'primary big', { 'data-test': 'recount' });
-    this.setPanel(head, h('div.actions', {}, btn), out);
+    const start = h('div.stack-col', {}, h('div.card', {}, h('div.kicker', {}, `${fmtClock(sh.plan.close)} · Вечерняя сверка`), h('h2', {}, 'Сверяем кассу с журналом'), h('p.muted', {}, `Должно быть: ${fmt(sh.ledger.start)} с утра плюс всё записанное за день.`)), h('div.actions', {}, btn));
+    this.setPanel(start, out);
     this.enterPresses('[data-test="recount"]');
   }
 
-  private showRecount(out: HTMLElement, sum: { expected: number; actual: number; diff: number }): void {
-    const sh = this.shift;
-    if (!sh) return;
-    const table = h('div.recount', {}, h('div', {}, h('small', {}, 'Должно'), h('b', {}, fmt(sum.expected))), h('div', {}, h('small', {}, 'Есть'), h('b', {}, fmt(sum.actual))), h(`div.${sum.diff === 0 ? 'ok' : 'bad'}` as 'div', {}, h('small', {}, 'Разница'), h('b', {}, sum.diff === 0 ? '0' : fmt(sum.diff))));
-    if (sum.diff === 0) {
-      sfx.fanfare();
-      this.reconcile = { diff: 0, found: false };
-      out.replaceChildren(table, h('div.card.ok', {}, h('h2', {}, 'Касса сошлась!'), h('p', {}, 'Премия «чистая касса».')), h('div.actions', {}, button('К итогам', () => this.goResults(), 'primary', { 'data-test': 'to-results' })));
-      this.enterPresses('[data-test="to-results"]');
-      return;
-    }
-    sfx.bad();
-    const cands = sh.ledger.candidates();
-    const highlight = new Set<number>();
-    const fps = h('div.fps', {}, ...(cands.length ? cands : [{ fp: 'none' as const, lineIds: [] }]).map((c) => h('div.fp', {}, h('b', {}, FP_LABEL[c.fp]), h('small', {}, FP_HINT[c.fp]))));
-    const replay = h('div.replay');
-    const lines = sh.ledger.lines;
-    const list = h('div.journal');
-    const renderLines = (): void => {
-      list.replaceChildren(
-        ...lines.map((l) =>
-          h(
-            `button.jline${highlight.has(l.id) ? '.hl' : ''}` as 'button',
-            { type: 'button', onclick: () => this.inspectLine(l, replay, sum.diff), 'data-test': `line-${l.id}` },
-            h('span.t', {}, fmtClock(l.time)),
-            h('span.tk', {}, l.ticket),
-            h('span.lb', {}, l.label),
-            h(`span.am.${l.amount >= 0 ? 'in' : 'out'}` as 'span', {}, `${l.amount >= 0 ? '+' : ''}${fmt(l.amount)}`),
-          ),
-        ),
-      );
-    };
-    renderLines();
-    const visor =
-      sh.visorOn && sh.charge >= 30
-        ? button(h('span', {}, glassesIcon(18), ' Подсказка визора (30)'), () => {
-            sh.charge -= 30;
-            for (const c of cands) for (const id of c.lineIds.slice(0, 3)) highlight.add(id);
-            for (const l of sh.ledger.culprits()) highlight.add(l.id);
-            renderLines();
-          }, 'small visor-btn')
-        : null;
+  private showRecount(sh: Shift, out: HTMLElement): void {
+    const st = this.st;
+    if (!st) return;
     out.replaceChildren(
-      table,
-      h('div.card', {}, h('div.kicker', {}, 'Отпечатки (П13)'), fps, h('p.muted', {}, 'Коснись строки журнала — откроется повтор «поднос против поля».')),
-      visor ?? '',
-      list,
-      replay,
-      h('div.actions', {}, button('Не нашёл', () => {
-        this.reconcile = { diff: sum.diff, found: false };
-        this.goResults();
-      }, 'ghosty', { 'data-test': 'not-found' })),
+      recountView(sh, {
+        toast: (text, kind) => this.toast(text, kind),
+        price: (shortage) => dayMoney(st, sh, { diff: -shortage, found: false, rest: -shortage, owed: 0 }).paid,
+        onHint: () => this.reconHints++,
+        onFix: () => this.saveShift(),
+        onRedraw: () => this.panelChanged(),
+        onDone: (rec) => this.goResults(rec),
+      }),
     );
-  }
-
-  private inspectLine(l: JournalLine, replay: HTMLElement, diff: number): void {
-    const culprit = l.actual !== l.amount;
-    if (!culprit) {
-      replay.replaceChildren(h('div.card', {}, h('div.kicker', {}, `${l.ticket} · ${l.label}`), h('p', {}, `Повтор: ${l.replay}.`), h('p.ok', {}, 'Здесь всё сходится.')));
-      return;
-    }
-    sfx.chime();
-    const fixes = diff < 0 ? ['Позвонить клиенту', 'Исправительная запись'] : ['Позвонить клиенту — вернуть недоданное', 'Акт об излишке'];
-    replay.replaceChildren(
-      h(
-        'div.card.found',
-        {},
-        h('div.kicker', {}, `${l.ticket} · ${l.label}`),
-        h('p', {}, `Повтор: ${l.replay}.`),
-        h('p', {}, h('b', {}, 'Нашёл! '), l.kind === 'exchange' ? 'Выдача посчитана не по тому курсу.' : 'В поле одна сумма, а через ящик прошла другая.'),
-        h('div.choices', {}, ...fixes.map((f) => button(f, () => {
-          this.reconcile = { diff, found: true };
-          this.toast('Ошибка найдена — часть репутации вернётся', 'ok');
-          this.goResults();
-        }, 'choice', { 'data-test': 'fix' }))),
-      ),
-    );
+    this.panel.scrollTop = 0;
+    this.enterPresses('[data-test="to-results"]');
+    this.panelChanged(); // an impatient tap on "Машинка считает…" must not press what has come instead
   }
 
   // ---------------- results ----------------
-  private goResults(): void {
+  private goResults(rec: Reconcile): void {
     const st = this.st;
     const sh = this.shift;
-    if (!st || !sh) return;
-    const rec = this.reconcile ?? { diff: sh.ledger.diff(), found: false };
-    for (const r of sh.results.filter((x) => x.left)) {
-      const e = sh.entries.find((x) => x.client.id === r.clientId);
-      this.log.clients.push({ day: st.day, ticket: e?.client.ticket ?? '?', op: r.op, sec: 0, steps: {}, stars: 1, reasons: [], hints: 0, slips: 0, hidden: [], noticed: false, left: true });
-    }
-    const dayNo = st.day;
-    this.summary = closeDay(st, sh, rec, this.todaysOutcomes);
+    if (!st || !sh || this.screen !== 'reconcile') return;
+    const s = closeDay(st, sh, rec, this.todaysOutcomes);
     save(st);
-    this.log.days.push({ day: dayNo, served: this.summary.served, left: this.summary.left, meanStars: Math.round(this.summary.meanStars * 10) / 10, diff: rec.diff, found: rec.found, reconSec: Math.round(this.log.playSec - this.reconStart), bought: [] });
+    this.log.days.push({ day: s.day, served: s.served, left: s.left, meanStars: Math.round(s.meanStars * 10) / 10, diff: rec.diff, rest: rec.rest, found: rec.found, reconSec: Math.round(this.log.playSec - this.reconStart), ...(this.reconHints ? { reconHints: this.reconHints } : {}) });
     this.persistLog();
     this.screen = 'results';
-    const s = this.summary;
-    const rows: [string, string][] = [
+    for (const t of Array.from(this.toasts.querySelectorAll('.info'))) t.remove(); // the tips of the search are over
+    // whoever gave up the search still learns where it was
+    const missed = rec.rest ? sh.ledger.lines.filter((l) => !l.fixed && causeOf(l)).slice(0, 3) : [];
+    const rows: ([string, string] | null)[] = [
       ['Обслужено', String(s.served) + (s.refused ? ` (отказов по правилу: ${s.refused})` : '')],
       ['Ушли, не дождавшись', String(s.left)],
       ['Средняя оценка', s.meanStars.toFixed(1).replace('.', ',')],
-      ['Заработано в фонд', fmtSum(s.income)],
-      ['Премия', fmtSum(s.bonus) + (s.fromBonus ? ` (−${fmt(s.fromBonus)} на недостачу)` : '')],
-      ['Касса', s.cleanCash ? 'сошлась · +100 000 сум и +30 опыта' : s.shortage ? `недостача ${fmt(s.shortage)}${s.fromFund ? `, из фонда ${fmt(s.fromFund)}` : ''}` : 'излишек ушёл в банк'],
+      ['Заработано за операции', `+${fmtSum(s.income)}`],
+      s.bonus ? ['Премия за довольных клиентов', `+${fmtSum(s.bonus)}`] : null,
+      s.cleanBonus ? ['Касса сошлась', `+${fmtSum(s.cleanBonus)}`] : null,
+      rec.diff && !s.shortage ? ['Касса', 'ошибка найдена, недостачи нет'] : null,
+      s.shortage ? ['Недостача', fmtSum(s.shortage)] : null,
+      s.shortage ? ['За неё из фонда', `−${fmtSum(s.paid)}${s.paid < s.shortage ? ', остальное закрыл банк' : ''}`] : null,
+      ['Фонд отделения', fmtSum(s.fund)],
+      s.taskDone === null ? null : ['Задача дня', s.taskDone ? 'выполнена' : 'не выполнена'],
       ['Опыт', `+${s.xp}`],
     ];
-    const lvl = s.levelAfter > s.levelBefore ? h('p.lvl', {}, `Уровень ${s.levelAfter}!`) : null;
     this.setPanel(
       h(
         'div.card.results',
         {},
         h('div.kicker', {}, `Итоги дня ${s.day}`),
         h('div.stars-move', {}, starRow(s.starsBefore), h('span', {}, '→'), starRow(s.starsAfter)),
-        h('table', {}, ...rows.map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b)))),
-        h('p.muted', {}, s.hallNote),
-        lvl,
-        h('p.muted', {}, `Уровень ${st.level} · опыт ${st.xp}/${xpForLevel(st.level)}`),
         ...s.events.map((e) => h('p.event', {}, e)),
+        h('table', {}, ...rows.flatMap((r) => (r ? [h('tr', {}, h('td', {}, r[0]), h('td', {}, r[1]))] : []))),
+        s.hallNote ? h('p.muted', {}, s.hallNote) : null,
+        ...missed.map((l) => h('p.why', {}, `Ошибка была здесь: ${l.ticket}. ${CAUSE_TEXT[causeOf(l) ?? 'extra']}`)),
+        s.levelAfter > s.levelBefore ? h('p.lvl', {}, `Новый уровень: ${s.levelAfter}!`) : null,
+        h('p.muted', {}, `Уровень ${st.level} · опыт ${st.xp} из ${xpForLevel(st.level)}`),
       ),
-      h('div.actions.dock', {}, button('Дальше', () => this.goEvening(), 'primary', { 'data-test': 'results-ok' }), button('Отчёт', () => this.showReport(), 'ghosty', { 'data-test': 'report' })),
+      h('div.actions.dock', {}, button('Отчёт', () => this.showReport(), 'ghosty side', { 'data-test': 'report' }), button(enterLabel('Дальше'), () => this.goEvening(), 'primary', { 'data-test': 'results-ok' })),
     );
     this.enterPresses('[data-test="results-ok"]');
   }
@@ -805,10 +937,10 @@ export class App {
           'div.card.story',
           {},
           h('div.kicker', {}, 'Вечер'),
-          h('p', {}, 'Мавлюда-опа просит принести из кладовки чайник. Там — пыльная коробка с наклейкой «Прототип. Списать. Б. А.».'),
-          h('p', {}, 'Внутри лёгкие очки со светящейся линией по краю. Ты примеряешь: над чайником — «закипел». Над Мавлюдой-опой — «Сотрудник. Не сканирую».'),
+          h('p', {}, 'Мавлюда\u2011опа просит принести из кладовки чайник. Там — пыльная коробка с наклейкой «Прототип. Списать. Б. А.».'),
+          h('p', {}, 'Внутри лёгкие очки со светящейся линией по краю. Ты примеряешь: над чайником — «закипел». Над Мавлюдой\u2011опой — «Сотрудник. Не сканирую».'),
           h('p', {}, 'Она смеётся: «Завтра попробуешь. Иди домой».'),
-          h('div.actions', {}, button('В стройку', () => this.goBuild(), 'primary', { 'data-test': 'evening-ok' })),
+          h('div.actions', {}, button(enterLabel('Обустроить зал'), () => this.goBuild(), 'primary', { 'data-test': 'evening-ok' })),
         ),
       );
       this.enterPresses('[data-test="evening-ok"]');
@@ -819,96 +951,130 @@ export class App {
   private goBuild(): void {
     this.screen = 'build';
     this.buildSel = null;
+    this.returning = null;
     this.renderBuild();
   }
 
   private renderBuild(): void {
     const st = this.st;
     if (!st) return;
-    const avail = CATALOG.filter((c) => c.fromDay <= st.day);
     const list = h(
       'div.catalog',
       {},
-      ...avail.map((c) => {
-        const done = c.once && st.layout.some((p) => p.id === c.id);
-        const afford = st.fund >= c.price;
+      ...CATALOG.filter((c) => c.fromDay <= st.day).map((c) => {
+        const have = c.once ? st.layout.find((p) => p.id === c.id) : undefined;
+        const fresh = have?.boughtDay === st.day;
         return h(
-          `button.cat${this.buildSel === c.id ? '.on' : ''}${!afford || done ? '.dis' : ''}` as 'button',
-          { type: 'button', onclick: () => this.selectItem(c.id), 'data-test': `cat-${c.id}`, ...(done ? { disabled: true } : {}) },
+          `button.cat${this.buildSel === c.id || (fresh && this.returning === have) ? '.on' : ''}${st.fund < c.price || have ? '.dis' : ''}` as 'button',
+          { type: 'button', onclick: () => this.selectItem(c.id), 'data-test': `cat-${c.id}`, ...(have && !fresh ? { disabled: true } : {}) },
           h('b', {}, c.name),
-          h('small', {}, done ? 'сделано' : `${fmtShort(c.price)} · ${c.note}`),
+          h('small', {}, have ? (fresh ? 'куплено сегодня' : 'сделано') : `${fmtShort(c.price)} · ${c.note}`),
         );
       }),
     );
-    const hint = h('p.muted', {}, 'Выбери предмет и коснись клетки с зелёной точкой.', st.day === 1 ? ' Лампа чинится сразу.' : ' Жёлтые клетки — уют. × на стуле — оттуда не видно табло, туда не сядут. Купленное сегодня можно вернуть касанием.');
     this.setPanel(
-      h('div.card', {}, h('div.kicker', {}, 'Стройка'), h('p', {}, 'Фонд отделения: ', h('b', {}, fmtSum(st.fund))), hint),
+      h(
+        'div.card.shop',
+        {},
+        h('div.kicker', {}, 'Обустройство зала'),
+        h('p', {}, 'Фонд отделения: ', h('b', {}, fmtSum(st.fund))),
+        h('p.muted', {}, 'На стульях и в уютном зале ждут терпеливее. Жёлтые клетки — уют.'),
+      ),
       list,
-      h('div.actions.dock', {}, button(st.day >= LAST_DAY ? 'Итоги недели' : 'Завершить день', () => {
-        this.logPurchases();
-        this.endEvening();
-      }, 'primary', { 'data-test': 'build-done' })),
+      this.buildDock(st),
     );
+  }
+
+  /** The bottom bar: what is picked and what to do with it, or the way out of the shop. */
+  private buildDock(st: GameState): HTMLElement {
+    const drop = (): void => {
+      this.buildSel = null;
+      this.returning = null;
+      this.renderBuild();
+      this.panelChanged(); // the bar has changed under the finger: a double tap must not end the day
+    };
+    const back = this.returning;
+    if (back) {
+      const it = item(back.id);
+      return h(
+        'div.actions.dock.ask',
+        {},
+        h('p', {}, h('b', {}, it.name), ': купили сегодня. Вернуть?'),
+        button('Оставить', drop, 'ghosty', { 'data-test': 'keep' }),
+        button(`Вернуть ${fmtShort(it.price)}`, () => {
+          st.layout.splice(st.layout.indexOf(back), 1);
+          st.fund += it.price;
+          save(st);
+          this.toast('Вернули, деньги снова в фонде', 'info');
+          drop();
+        }, 'primary', { 'data-test': 'return' }),
+      );
+    }
+    if (this.buildSel) {
+      const it = item(this.buildSel);
+      return h(
+        'div.actions.dock.ask',
+        {},
+        h('p', {}, h('b', {}, it.name), `, ${fmtShort(it.price)}`, it.w ? ' — коснись в зале клетки с зелёной точкой' : ''),
+        button('Отмена', drop, 'ghosty', { 'data-test': 'cancel' }),
+        it.w ? null : button('Купить', () => this.buy(st, it.id, -1, -1), 'primary', { 'data-test': 'buy' }),
+      );
+    }
+    return h('div.actions.dock', {}, button(st.day >= LAST_DAY ? 'Итоги недели' : 'Завершить день', () => {
+      this.logPurchases();
+      this.endEvening();
+    }, 'primary', { 'data-test': 'build-done' }));
   }
 
   private selectItem(id: string): void {
     const st = this.st;
     if (!st) return;
     const it = item(id);
-    if (st.fund < it.price) {
-      this.toast('Не хватает денег в фонде', 'info');
-      return;
+    this.buildSel = null;
+    this.returning = (it.once && st.layout.find((p) => p.id === id && p.boughtDay === st.day)) || null;
+    if (!this.returning) {
+      if (st.fund < it.price) this.toast(`Не хватает денег: ${it.name.toLowerCase()} стоит ${fmtShort(it.price)}`, 'info');
+      else this.buildSel = id;
     }
-    if (it.w === 0) {
-      if (!canPlace(st.layout, id, 0, 0).ok) return;
-      st.fund -= it.price;
-      st.layout.push({ id, x: -1, y: -1, boughtDay: st.day });
-      sfx.chime();
-      this.toast(`${it.name} — готово`, 'ok');
-      save(st);
-      this.renderBuild();
-      return;
-    }
-    this.buildSel = this.buildSel === id ? null : id;
     this.renderBuild();
   }
 
   private buildClick(x: number, y: number): void {
     const st = this.st;
     if (!st) return;
-    if (!this.buildSel) {
-      // tap an item bought today to return it
-      const idx = st.layout.findIndex((p) => {
-        const it = item(p.id);
-        return it.w > 0 && x >= p.x && x < p.x + it.w && y >= p.y && y < p.y + it.h;
-      });
-      const p = st.layout[idx];
-      if (p && p.boughtDay === st.day) {
-        st.layout.splice(idx, 1);
-        st.fund += item(p.id).price;
-        this.toast('Возвращено, деньги в фонде', 'info');
-        save(st);
+    const here = st.layout.find((p) => cellsOf(p).some(([cx, cy]) => cx === x && cy === y));
+    if (here && (here.boughtDay === st.day || !this.buildSel)) {
+      if (here.boughtDay === st.day) {
+        this.buildSel = null;
+        this.returning = here;
         this.renderBuild();
-      } else if (p) this.toast('Купленное в прошлые дни остаётся', 'info');
+      } else if (item(here.id).seats && !seesBoard(x, y)) this.toast('Отсюда не видно табло: сюда не садятся', 'info'); // what the × on the chair means
+      else this.toast('Вернуть можно только купленное сегодня', 'info');
       return;
     }
-    const it = item(this.buildSel);
-    ({ x, y } = anchorFor(this.buildSel, x, y));
-    const ok = canPlace(st.layout, this.buildSel, x, y);
-    if (!ok.ok) {
-      this.toast(ok.why ?? 'нельзя', 'warn');
+    if (!this.buildSel) {
+      this.toast('Сначала выбери предмет в списке', 'info');
       return;
     }
-    if (st.fund < it.price) {
-      this.toast('Не хватает денег в фонде', 'info');
-      return;
-    }
+    const at = anchorFor(this.buildSel, x, y);
+    const ok = canPlace(st.layout, this.buildSel, at.x, at.y);
+    if (ok.ok) this.buy(st, this.buildSel, at.x, at.y);
+    else this.toast(ok.why ?? 'Сюда нельзя', 'warn');
+  }
+
+  /** One pick is one purchase: a second tap in the hall must not buy a second chair. */
+  private buy(st: GameState, id: string, x: number, y: number): void {
+    const it = item(id);
+    if (st.fund < it.price) return;
     st.fund -= it.price;
-    st.layout.push({ id: this.buildSel, x, y, boughtDay: st.day });
-    sfx.click();
-    if (st.fund < it.price) this.buildSel = null;
+    st.layout.push({ id, x, y, boughtDay: st.day });
     save(st);
+    if (it.w) sfx.click();
+    else sfx.chime();
+    this.toast(`${it.name}: готово`, 'ok');
+    this.buildSel = null;
     this.renderBuild();
+    this.panelChanged();
   }
 
   private endEvening(): void {
@@ -927,7 +1093,8 @@ export class App {
     if (!st) return;
     this.screen = 'final';
     save(st);
-    const hist = st.history.map((d) => h('tr', {}, h('td', {}, `День ${d.day}`), h('td', {}, `${d.served} обсл.`), h('td', {}, d.left ? `${d.left} ушли` : '—'), h('td', {}, d.diff === 0 ? 'касса сошлась' : d.found ? 'ошибку нашёл' : `разница ${fmt(d.diff)}`)));
+    const hist = st.history.map((d) => h('tr', {}, h('td', {}, `День ${d.day}`), h('td', {}, `${d.served} обсл.`), h('td', {}, d.left ? `ушли: ${d.left}` : '—'), h('td', {}, d.diff === 0 ? 'касса сошлась' : d.found ? 'ошибка найдена' : `разница ${fmt(d.rest ?? d.diff)}`)));
+    const news = lateNews(st);
     this.setPanel(
       h(
         'div.card.final',
@@ -937,8 +1104,9 @@ export class App {
         h('div.stars-move', {}, starRow(halfStars(st.stars))),
         h('p', {}, `Экзамен: ${st.examScore ?? 0} из 5 · уровень ${st.level} · фонд ${fmtSum(st.fund)}`),
         h('table', {}, ...hist),
-        h('p.muted', {}, 'Дальше по сценарию: пенсионные дни, переводы из-за рубежа, окно «О», первая «чужая строка» в журнале. Это — в следующих прототипах.'),
-        h('div.actions.col', {}, button('Отчёт о прохождении — прислать разработчикам', () => this.showReport(), 'primary', { 'data-test': 'report' }), button('Начать заново', () => {
+        ...(news.length ? [h('div.kicker', {}, 'Что выяснится на следующей неделе'), ...news.map((t) => h('p.why', {}, t))] : []),
+        h('p.muted', {}, 'Что будет дальше: дни пенсий, переводы из-за рубежа, второе окно и первая чужая запись в журнале.'),
+        h('div.actions.col', {}, button('Отчёт о прохождении', () => this.showReport(), 'primary', { 'data-test': 'report' }), confirmButton('Начать заново', 'Точно? Эта неделя сотрётся. Нажми ещё раз', () => {
           wipe();
           this.showTitle();
         }, '', { 'data-test': 'restart' })),
@@ -948,10 +1116,10 @@ export class App {
 
   // ---------------- debug / autoplay (used by e2e) ----------------
   /** The right answer for the current step: lets a test press the real buttons. */
-  debugSolution(): { step: string; action?: string; arg?: unknown; op?: string } {
+  debugSolution(): { step: string; action?: string; arg?: unknown; op?: string; ticket?: string } {
     const s = this.screen === 'shift' ? this.shift?.session : null;
     if (!s) return { step: this.screen };
-    return { step: s.step.t, op: s.client.op, ...(s.solution() ?? {}) };
+    return { step: s.step.t, op: s.client.op, ticket: s.client.ticket, ...(s.solution() ?? {}) };
   }
 
   debugStep(): string {
@@ -1000,7 +1168,7 @@ export class App {
           api.act(() => s.choose(sol.arg as number));
           break;
         case 'payout':
-          api.act(() => s.payout(splitAmount(sol.arg as number, DENOMS, sh.ledger.drawer) ?? {}));
+          api.act(() => s.payout(splitAmount(sol.arg as number, DENOMS, s.ledger.drawer) ?? {}));
           break;
         case 'talk':
           api.act(() => s.talk(sol.arg as number));
@@ -1027,18 +1195,21 @@ function anchorFor(id: string, x: number, y: number): { x: number; y: number } {
   return { x: Math.max(0, Math.min(GRID_W - w, x - Math.floor((w - 1) / 2))), y };
 }
 
-function stepKey(s: OpSession): string {
-  const st = s.step;
-  if (st.t === 'countIn') return `countIn:${st.resolved}`;
-  return `${st.t}:${s.feedback.length}`;
+/** ": К-004", the client who comes when the button is pressed. */
+function nextTicket(sh: Shift): string {
+  return sh.next ? `: ${sh.next.client.ticket}` : '';
 }
 
+function sentence(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** "1,2 млн", "150 тыс." */
 function fmtShort(n: number): string {
-  if (Math.abs(n) >= 1e6) return `${(n / 1e6).toFixed(n % 1e6 === 0 ? 0 : 2).replace('.', ',')} млн`;
-  if (Math.abs(n) >= 1e3) return `${Math.round(n / 1e3)} тыс.`;
+  if (Math.abs(n) >= 1e6) return `${String(Math.round(n / 1e4) / 100).replace('.', ',')}\u00a0млн`;
+  if (Math.abs(n) >= 1e3) return `${Math.round(n / 1e3)}\u00a0тыс.`;
   return String(n);
 }
-
 
 function safeStorage(): Storage | null {
   try {

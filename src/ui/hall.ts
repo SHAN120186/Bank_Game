@@ -12,6 +12,8 @@ export interface HallOpts {
   /** cells where the selected item may go (marked with a dot) */
   allowed?: ((x: number, y: number) => boolean) | null;
   boardText?: string;
+  /** who comes to the window next: gets the ticket over the head */
+  next?: Entry | null;
   lampFixed: boolean;
   t: number;
   visor?: boolean;
@@ -173,8 +175,13 @@ export class Hall {
       if (e.state === 'waiting' || e.state === 'walking') {
         const k = Math.max(0, e.patienceLeft / e.client.patience);
         const col = k > 0.5 ? '#3c9a63' : k > 0.2 ? '#e2a93b' : '#c0392b';
-        c.strokeStyle = col;
+        // the whole ring stays visible under the arc: a short arc then reads as "little is left"
         c.lineWidth = Math.max(2, T * 0.09);
+        c.strokeStyle = '#ffffffcc';
+        c.beginPath();
+        c.arc(px, py - T * 0.45, T * 0.2, 0, Math.PI * 2);
+        c.stroke();
+        c.strokeStyle = col;
         c.beginPath();
         c.arc(px, py - T * 0.45, T * 0.2, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k);
         c.stroke();
@@ -192,6 +199,8 @@ export class Hall {
       }
     }
 
+    if (o.next) this.ticketOver(o.next, r.width);
+
     // gloomy corner under the broken lamp (flickers)
     if (!o.lampFixed) {
       const flick = 0.25 + 0.12 * Math.max(0, Math.sin(o.t * 9) * Math.sin(o.t * 2.3));
@@ -201,6 +210,32 @@ export class Hall {
       c.fillStyle = g;
       c.fillRect(this.ox + 6 * T, this.oy + 2 * T, T * 6, T * 6.6);
     }
+  }
+
+  /** The number of the client who is called next, readable on a small phone too. */
+  private ticketOver(e: Entry, width: number): void {
+    const c = this.ctx;
+    const T = this.tile;
+    c.save();
+    const size = Math.max(11, Math.round(T * 0.34));
+    c.font = `700 ${size}px system-ui`;
+    const w = c.measureText(e.client.ticket).width + size * 0.8;
+    const hgt = size * 1.45;
+    const x = Math.max(2, Math.min(width - w - 2, this.ox + e.x * T - w / 2));
+    const y = Math.max(2, this.oy + e.y * T - T * 0.72 - hgt);
+    c.fillStyle = '#1f6f6a';
+    c.beginPath();
+    c.moveTo(x + 5, y);
+    c.arcTo(x + w, y, x + w, y + hgt, 5);
+    c.arcTo(x + w, y + hgt, x, y + hgt, 5);
+    c.arcTo(x, y + hgt, x, y, 5);
+    c.arcTo(x, y, x + w, y, 5);
+    c.fill();
+    c.fillStyle = '#ffffff';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(e.client.ticket, x + w / 2, y + hgt / 2 + 0.5);
+    c.restore();
   }
 
   private person(x: number, y: number, s: number, coat: string, skin: string, female: boolean): void {

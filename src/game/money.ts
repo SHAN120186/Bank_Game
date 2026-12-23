@@ -18,17 +18,17 @@ export const DENOM_COLOR: Record<Denom, string> = {
   200000: '#a8506e',
 };
 
-/** "1 850 000" with thin non-breaking spaces. */
+/** "1 850 000" with non-breaking spaces: a narrow space made millions look like one long number. */
 export function fmt(n: number): string {
   const neg = n < 0;
   const s = Math.abs(Math.round(n)).toString();
   const out: string[] = [];
   for (let i = s.length; i > 0; i -= 3) out.unshift(s.slice(Math.max(0, i - 3), i));
-  return (neg ? '−' : '') + out.join('\u202f');
+  return (neg ? '−' : '') + out.join('\u00a0');
 }
 
 export function fmtSum(n: number): string {
-  return `${fmt(n)} сум`;
+  return `${fmt(n)}\u00a0сум`; // never on two lines
 }
 
 /** Short label for a note: "200 000", "5 000". */

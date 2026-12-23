@@ -1,11 +1,12 @@
 // Things that broke once and that the bots (play.cjs, real.cjs) do not try: reloads, dialogs, keyboard focus, storage.
-// Usage: node tests/e2e/checks.cjs [outDir]
+// Usage: node tests/e2e/checks.cjs [outDir] [filter]
 const { chromium } = require('playwright');
+const { startAt } = require('./save.cjs');
+const { servePage } = require('./serve.cjs');
 const path = require('path');
 const fs = require('fs');
 
 const out = process.argv[2] || path.join(__dirname, '..', '..', 'dist', 'checks');
-const URL = 'file://' + path.resolve(process.env.FILE || path.join(__dirname, '..', '..', 'dist', 'index.html'));
 const T = (id) => `[data-test="${id}"]`;
 fs.mkdirSync(out, { recursive: true });
 
@@ -17,10 +18,14 @@ const eq = (what, got, want) => {
 };
 
 (async () => {
+  const URL = await servePage();
   const browser = await chromium.launch();
-  const open = async (opts = {}, init) => {
+  const PHONE = { viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true };
+  const open = async (opts = {}, init) => { // init: a script for the page, the number of the day to start with, or [day, seed]
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 }, ...opts });
-    if (init) await ctx.addInitScript(init);
+    if (typeof init === 'number') await startAt(ctx, init, 4242 + init);
+    else if (Array.isArray(init)) await startAt(ctx, ...init);
+    else if (init) await ctx.addInitScript(init);
     const page = await ctx.newPage();
     page.errors = [];
     page.on('pageerror', (e) => page.errors.push(String(e)));
@@ -28,12 +33,13 @@ const eq = (what, got, want) => {
     await page.goto(URL);
     await page.waitForTimeout(350);
     page.bank = (f, a) => page.evaluate(([n, x]) => window.__BANK__[n](x), [f, a]);
-    page.tap2 = async (sel) => { await page.waitForTimeout(270); await page.click(sel, { timeout: 4000 }); };
+    page.tap2 = async (sel) => { await page.waitForTimeout(420); await page.click(sel, { timeout: 4000 }); };
+    page.ready = (sel) => page.evaluate((s) => { const b = document.querySelector(s); return !!b && !b.disabled; }, sel); // does not wait, unlike isEnabled
     page.visible = (sel) => page.evaluate((s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0; }, sel);
     return page;
   };
   const steps = async (page, stop) => { // drive with the debug hook until stop(screen, solution)
-    for (let i = 0; i < 4000; i++) {
+    for (const end = Date.now() + 50000; Date.now() < end; ) {
       const scr = await page.bank('screen');
       const sol = await page.bank('solution');
       if (await stop(scr, sol)) return true;
@@ -43,6 +49,26 @@ const eq = (what, got, want) => {
     }
     return false;
   };
+  const digits = (t) => (t || '').replace(/\D/g, '');
+  const middle = async (page, sel) => { const b = await page.locator(sel).boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+  const doubleTap = async (page, sel, gap = 110) => { // the second tap lands in the same place, whatever is there by then
+    await page.locator(sel).evaluate((e) => e.scrollIntoView({ block: 'center' }));
+    await page.waitForTimeout(420);
+    const at = await middle(page, sel);
+    await page.touchscreen.tap(at.x, at.y);
+    await page.waitForTimeout(gap);
+    await page.touchscreen.tap(at.x, at.y);
+    await page.waitForTimeout(150);
+  };
+  const fingers = async (page) => { // raw touches: several fingers at once; touchEnd lists the fingers that go up
+    const cdp = await page.context().newCDPSession(page);
+    return (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  };
+  const cell = (page, x, y) => page.evaluate(([cx, cy]) => {
+    const r = document.querySelector('canvas.hall').getBoundingClientRect();
+    const tile = Math.min(r.width / 12.6, r.height / 10.3);
+    return { x: r.left + (r.width - tile * 12) / 2 + (cx + 0.5) * tile, y: r.top + (r.height - tile * 10.3) / 2 + tile * 1.6 + (cy + 0.5) * tile };
+  }, [x, y]);
   const served = (page) => page.evaluate(() => { try { return JSON.parse(JSON.parse(localStorage.getItem('bank-teller-save-v1')).body).shift.results.length; } catch { return -1; } });
 
   const jobs = {
@@ -75,7 +101,19 @@ const eq = (what, got, want) => {
       const p = await open();
       await p.tap2(T('new'));
       await steps(p, (s) => s === 'build');
+      const rich = (await p.bank('state')).fund;
       await p.tap2(T('cat-lamp'));
+      await p.waitForTimeout(80);
+      eq('one tap in the shop only asks', [(await p.bank('state')).fund, await p.visible(T('buy'))], [rich, true]);
+      await p.tap2(T('buy'));
+      await p.waitForTimeout(80);
+      eq('the lamp is bought', (await p.bank('state')).fund, rich - 200000);
+      await p.tap2(T('cat-lamp'));
+      await p.tap2(T('return'));
+      await p.waitForTimeout(80);
+      eq('and can be returned the same evening', [(await p.bank('state')).fund, (await p.bank('state')).layout.some((x) => x.id === 'lamp')], [rich, false]);
+      await p.tap2(T('cat-lamp'));
+      await p.tap2(T('buy'));
       const fund = (await p.bank('state')).fund;
       await p.reload();
       await p.waitForTimeout(350);
@@ -140,17 +178,22 @@ const eq = (what, got, want) => {
       await p.context().close();
     },
     async newPlayer() {
-      const p = await open({ viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true });
+      const p = await open(PHONE);
       await p.tap2(T('new'));
       await steps(p, (s) => s === 'results');
       await p.reload();
       await p.waitForTimeout(350);
       await p.tap2(T('new'));
-      eq('"New game" over a save asks first', [await p.bank('screen'), /Точно\?/.test(await p.textContent(T('new')))], ['title', true]);
+      await p.tap(T('new')); // a double tap is not an answer
+      await p.waitForTimeout(100);
+      eq('"New game" over a save asks first, a double tap changes nothing', [await p.bank('screen'), /Точно\?/.test(await p.textContent(T('new'))), await p.visible(T('continue'))], ['title', true, true]);
       await p.tap2(T('report'));
       await p.tap2(T('report-clear'));
-      eq('"New player" asks first', await p.visible('.modal'), true);
-      await p.tap2(T('report-clear'));
+      await p.tap(T('report-clear'));
+      await p.waitForTimeout(100);
+      eq('"New player" asks first, a double tap changes nothing', [await p.visible('.modal'), await p.evaluate(() => localStorage.length)], [true, 2]);
+      await p.waitForTimeout(750);
+      await p.tap(T('report-clear'));
       await p.waitForTimeout(100);
       eq('"New player" wipes the save and the report', [await p.visible(T('continue')), await p.visible(T('report')), await p.evaluate(() => localStorage.length)], [false, false, 0]);
       eq('new player: no page errors', p.errors, []);
@@ -162,7 +205,7 @@ const eq = (what, got, want) => {
       eq('without storage the day can still be played', await steps(p, (s) => s === 'results'), true);
       await p.waitForTimeout(300);
       await p.click(T('report'));
-      eq('without storage the report still works', /День 1: обслужено 7/.test(await p.inputValue(T('report-text'))), true);
+      eq('without storage the report still works', /День 1 — обслужено: 7/.test(await p.inputValue(T('report-text'))), true);
       eq('no storage: no page errors', p.errors, []);
       await p.context().close();
     },
@@ -177,21 +220,567 @@ const eq = (what, got, want) => {
     async visorKeepsInput() {
       const p = await open();
       await p.tap2(T('new'));
-      await steps(p, async (s, sol) => s === 'shift' && sol.step === 'enter' && (await p.bank('state')).day === 2);
+      await steps(p, async (s, sol) => s === 'shift' && sol.step === 'enter' && sol.op !== 'exchange' && (await p.bank('state')).day === 2);
+      await p.waitForTimeout(300); // the screen has changed by itself: the first keys are taken for the old one
       const right = (await p.bank('solution')).arg;
       await p.keyboard.type(right.slice(0, 1));
-      await p.keyboard.press('v');
+      const full = await p.textContent(T('visor'));
+      await p.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'м', code: 'KeyV', bubbles: true })));
       await p.waitForTimeout(80);
       eq('the visor shows a hint in place and keeps the typed digits', [await p.visible('.hint'), (await p.textContent(T('field'))).replace(/\D/g, ''), (await p.textContent('.ghost')).replace(/\D/g, '')], [true, right.slice(0, 1), right]);
       const charge = await p.textContent(T('visor'));
-      await p.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'м', code: 'KeyV', bubbles: true })));
+      eq('the visor key works on a Russian layout', charge !== full, true);
+      await p.keyboard.press('v');
       await p.waitForTimeout(80);
-      eq('the visor key works on a Russian layout', (await p.textContent(T('visor'))) !== charge, true);
+      eq('the same hint is not charged twice', await p.textContent(T('visor')), charge);
+      // a sum the system refuses stays in the field together with the hint
+      await p.keyboard.press('Backspace');
+      await p.keyboard.type('7');
+      await p.keyboard.press('Enter');
+      await p.waitForTimeout(80);
+      eq('a refused sum stays on the screen', [(await p.bank('solution')).step, await p.textContent(T('field')), await p.visible('.hint')], ['enter', '7', true]);
       eq('visor: no page errors', p.errors, []);
       await p.context().close();
     },
+    async noteKeepsText() {
+      const p = await open({}, 2);
+      await p.tap2(T('continue'));
+      await steps(p, (s, sol) => s === 'shift' && sol.step === 'enter');
+      await p.click(T('note'));
+      await p.waitForTimeout(80);
+      await p.keyboard.type('важно');
+      await p.mouse.click(20, 740);
+      await p.keyboard.press('Escape');
+      await p.waitForTimeout(50);
+      eq('a tap beside the note and Escape keep the written text', [await p.visible('.modal'), await p.inputValue(T('note-text'))], [true, 'важно']);
+      const box = await p.locator(T('note-text')).boundingBox();
+      await p.mouse.move(box.x + 60, box.y + 12);
+      await p.mouse.down();
+      await p.mouse.move(20, 740, { steps: 4 });
+      await p.mouse.up();
+      eq('selecting text past the edge does not close the note', await p.visible(T('note-text')), true);
+      eq('the game behind a dialog is out of reach', await p.evaluate(() => document.getElementById('app').hasAttribute('inert')), true);
+      await p.tap2(T('note-report'));
+      await p.waitForTimeout(80);
+      eq('the report opened from the note already has it', /ввод суммы\/счёта: важно/.test(await p.inputValue(T('report-text'))), true);
+      await p.tap2(T('report-close'));
+      await p.tap2(T('note'));
+      await p.waitForTimeout(80);
+      await p.keyboard.press('Escape');
+      await p.waitForTimeout(50);
+      eq('an empty note closes by Escape, and the game is back', [await p.visible('.modal'), await p.evaluate(() => document.getElementById('app').hasAttribute('inert'))], [false, false]);
+      await p.keyboard.type('4');
+      eq('and hears the keys again', digits(await p.textContent(T('field'))), '4');
+      eq('note: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async focusAndKeys() {
+      const p = await open({}, 2);
+      await p.tap2(T('continue'));
+      await steps(p, (s, sol) => s === 'shift' && sol.step === 'enter');
+      await p.waitForTimeout(300);
+      await p.click('[data-key="5"]');
+      await p.keyboard.press(' ');
+      await p.waitForTimeout(50);
+      eq('Space after a click on a key types nothing', digits(await p.textContent(T('field'))), '5');
+      await p.keyboard.press('Backspace');
+      for (let i = 0; i < 4; i++) await p.keyboard.press('Tab');
+      const right = (await p.bank('solution')).arg;
+      await p.keyboard.type(right);
+      eq('digits typed after Tab', digits(await p.textContent(T('field'))), right);
+      await p.keyboard.press('Enter');
+      await p.waitForTimeout(80);
+      eq('Enter after them accepts the sum, whatever button has the focus', (await p.bank('solution')).step !== 'enter', true);
+      eq('focus: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async doubleEnter() {
+      const p = await open({}, 3);
+      await p.tap2(T('continue'));
+      await steps(p, (s, sol) => s === 'shift' && sol.op === 'utility' && sol.step === 'enter');
+      await p.waitForTimeout(300);
+      const right = (await p.bank('solution')).arg;
+      await p.keyboard.type(right.slice(0, -1) + ((Number(right.slice(-1)) + 1) % 10));
+      await p.keyboard.press('Enter');
+      await p.waitForTimeout(40);
+      await p.keyboard.press('Enter');
+      await p.waitForTimeout(80);
+      const sol = await p.bank('solution');
+      eq('a double Enter on a mistyped account stops at the address', [sol.step, sol.arg !== null, await p.visible('.check-row')], ['check', true, true]);
+      await p.keyboard.press('2');
+      await p.keyboard.press('Enter');
+      await p.waitForTimeout(80);
+      eq('a flagged address leads back to the account', (await p.bank('solution')).step, 'enter');
+      eq('double Enter: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async twoThumbs() {
+      const p = await open(PHONE, 2);
+      await p.tap2(T('continue'));
+      await steps(p, (s, sol) => s === 'shift' && sol.step === 'enter');
+      await p.waitForTimeout(300);
+      const send = await fingers(p);
+      const at = async (sel, id) => ({ ...(await middle(p, sel)), id });
+      const typed = async () => digits(await p.textContent(T('field')));
+      const [one, two, three] = [await at('[data-key="1"]', 1), await at('[data-key="2"]', 2), await at('[data-key="3"]', 3)];
+      await send('touchStart', one);
+      await send('touchStart', one, two);
+      await send('touchEnd', one);
+      await send('touchStart', two, three);
+      await send('touchEnd', two);
+      await send('touchEnd', three);
+      await p.waitForTimeout(100);
+      eq('digits typed with two thumbs that overlap are all there', await typed(), '123');
+      await p.tap(`[data-key="4"]`);
+      await p.waitForTimeout(400); // a late click must not count the same touch again
+      eq('and one tap is one digit', await typed(), '1234');
+      for (let i = 0; i < 4; i++) await p.tap('[data-key="⌫"]');
+      await send('touchStart', one);
+      await send('touchStart', one, two);
+      await send('touchEnd', two); // the second thumb lifts first
+      await send('touchEnd', one);
+      await p.waitForTimeout(100);
+      eq('digits come in the order in which the thumbs came down', await typed(), '12');
+      const box = await p.locator('[data-key="5"]').boundingBox();
+      const edge = { x: box.x + box.width / 2, y: box.y + box.height - 3, id: 1 };
+      await p.tap('[data-key="5"]');
+      await send('touchStart', edge);
+      await send('touchMove', { ...edge, y: edge.y + 6 });
+      await send('touchEnd');
+      await p.waitForTimeout(100);
+      eq('a repeated digit counts when the finger lifts a little below the key', await typed(), '1255');
+      for (let i = 0; i < 4; i++) await p.tap('[data-key="⌫"]');
+      const right = (await p.bank('solution')).arg;
+      for (const c of right.slice(0, -1)) await p.tap(`[data-key="${c}"]`);
+      const [last, ok] = [await at(`[data-key="${right.at(-1)}"]`, 1), await at(T('enter-ok'), 2)];
+      await send('touchStart', last);
+      await send('touchStart', last, ok);
+      await send('touchEnd', ok);
+      await send('touchEnd', last);
+      await p.waitForTimeout(200);
+      eq('"Готово" pressed over the last digit takes the whole number', [(await p.bank('solution')).step !== 'enter', await p.visible('.toast.bad')], [true, false]);
+      eq('two thumbs: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async quickKeys() { // a quick cashier: no key and no click made for the new screen is lost
+      const p = await open({}, [2, 3]);
+      await p.tap2(T('continue'));
+      await steps(p, (s, sol) => s === 'shift' && sol.step === 'choose');
+      await p.waitForTimeout(350);
+      const usd = (await p.textContent('.quote')).match(/\d+/)[0];
+      await p.keyboard.press('1');
+      await p.waitForSelector(T('field'));
+      await p.keyboard.type(usd, { delay: 60 });
+      eq(`"1" for the rate and then ${usd} at once: every digit is there`, [usd[0], digits(await p.textContent(T('field')))], ['1', usd]);
+      await steps(p, (s, sol) => s === 'shift' && sol.op === 'withdraw' && sol.step === 'enter');
+      await p.waitForTimeout(350);
+      await p.keyboard.type((await p.bank('solution')).arg);
+      await p.keyboard.press('Enter');
+      await p.waitForSelector('.tray');
+      const note = await middle(p, '[data-denom="100000"]');
+      await p.mouse.click(note.x, note.y);
+      eq('a click right after Enter puts the note on the tray', digits((await p.textContent('.tray-total')).split('/')[0]), '100000');
+      eq('quick keys: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async morningDoubleTap() { // the morning is redrawn in place, with other buttons under the finger
+      const chosen = (p) => p.evaluate(() => document.querySelector('.btn.preset.on')?.dataset.test);
+      for (const answer of ['pw-change', 'pw-later']) {
+        const p = await open(PHONE);
+        await p.tap2(T('new'));
+        await p.waitForTimeout(100);
+        await doubleTap(p, T(answer));
+        eq(`a double tap on ${answer} chooses no notes and opens no doors`, [await p.bank('screen'), await chosen(p)], ['morning', 'preset-normal']);
+        await p.context().close();
+      }
+      const p = await open(PHONE, 4);
+      await p.tap2(T('continue'));
+      await p.tap2(T('torn-count'));
+      await p.waitForSelector(T('torn-act'));
+      await doubleTap(p, T('torn-act'));
+      eq('a double tap on the act opens no doors', [await p.bank('screen'), await chosen(p)], ['morning', 'preset-normal']);
+      eq('morning: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async dialogDoubleTap() { // what is under the finger after a dialog has come or gone must not be pressed
+      for (const [width, height] of [[390, 844], [390, 664], [844, 390]]) {
+        const p = await open({ ...PHONE, viewport: { width, height } }, 3);
+        const at = `${width}x${height}`;
+        const dialog = () => p.evaluate(() => { const m = document.querySelector('.modal'); return !m ? 'closed' : m.querySelector('.danger') ? 'asks to erase everything' : 'open'; });
+        await p.tap2(T('continue'));
+        await steps(p, (s) => s === 'results');
+        await doubleTap(p, T('report'));
+        eq(`${at}: a double tap opens the report and touches nothing in it`, await dialog(), 'open');
+        await doubleTap(p, T('report-close'));
+        eq(`${at}: a double tap closes it and touches nothing behind it`, [await dialog(), await p.bank('screen')], ['closed', 'results']);
+        await steps(p, (s) => s === 'build');
+        await doubleTap(p, T('note'));
+        eq(`${at}: a double tap on the pencil leaves the note open`, await dialog(), 'open');
+        await p.fill(T('note-text'), 'важно');
+        await doubleTap(p, T('note-save'));
+        eq(`${at}: a double tap saves it once and does not end the day`, [await dialog(), await p.bank('screen'), await p.evaluate(() => JSON.parse(localStorage.getItem('bank-teller-playlog-v1')).notes.length)], ['closed', 'build', 1]);
+        eq(`${at} dialogs: no page errors`, p.errors, []);
+        await p.context().close();
+      }
+    },
+    async twoTabs() { // the tab that has fallen behind must not write its old day over the newer one
+      const a = await open(PHONE, 2);
+      const b = await a.context().newPage();
+      await b.goto(URL);
+      await b.waitForTimeout(350);
+      const bank = (f) => b.evaluate((n) => window.__BANK__[n](), f);
+      eq('the second tab offers the same day', (await b.textContent(T('continue'))).trim(), 'Продолжить · день 2');
+      await a.tap2(T('continue'));
+      await steps(a, (s) => s === 'shift');
+      await b.waitForTimeout(450);
+      await b.click(T('continue'));
+      await b.waitForTimeout(100);
+      eq('and goes on from the shift the first one has begun', await bank('screen'), 'shift');
+      await steps(a, async () => (await bank('screen')) === 'title');
+      eq('as soon as the first one has served a client, the second one is back at the title and says why', [await bank('screen'), /другой вкладке/.test(await b.textContent('.toasts'))], ['title', true]);
+      await steps(a, async (s) => s === 'shift' && (await a.bank('state')).day === 3);
+      await b.waitForTimeout(150);
+      eq('and offers the day that is played now', (await b.textContent(T('continue'))).trim(), 'Продолжить · день 3');
+      const log = () => a.evaluate(() => JSON.parse(localStorage.getItem('bank-teller-playlog-v1')).clients.length);
+      const before = await log();
+      await b.waitForTimeout(450);
+      await b.click(T('report'));
+      eq('its report has everything the first one has written', [before >= 7, await b.evaluate(() => document.querySelector('[data-test="report-text"]').value.includes('День 2 — обслужено: 7')), await log()], [true, true, before]);
+      eq('two tabs: no page errors', a.errors, []);
+      await a.context().close();
+    },
+    async eveningSearch() { // a day with two mistakes: double taps in the journal, a closed tab in the middle of the search
+      const p = await open(PHONE, [2, 3]);
+      await p.tap2(T('continue'));
+      const wrong = []; // tickets of the two spoiled clients
+      await steps(p, async (s, sol) => {
+        if (s === 'shift' && sol.step === 'choose' && !wrong.length) { // the rate for selling dollars
+          wrong.push(sol.ticket);
+          await p.tap2(T('opt-1'));
+          await p.waitForTimeout(60);
+        } else if (s === 'shift' && sol.step === 'enter' && sol.op === 'deposit' && wrong.length === 1) { // one zero too many
+          wrong.push(sol.ticket);
+          await p.waitForTimeout(260);
+          await p.keyboard.type(`${sol.arg}0`);
+          await p.keyboard.press('Enter');
+          await p.waitForTimeout(60);
+        }
+        return s === 'reconcile';
+      });
+      eq('two clients are served wrongly', wrong.length, 2);
+      const search = async () => { if (await p.visible(T('recount'))) await p.tap2(T('recount')); await p.waitForSelector(T('not-found')); }; // the last step of the day may have pressed it already
+      const open1 = () => p.evaluate(() => [...document.querySelectorAll('.jline')].flatMap((l, i) => (l.classList.contains('open') ? [i] : [])));
+      const rest = async () => Number(digits(await p.textContent(T('rest'))));
+      await search();
+      const n = await p.locator('.jline').count();
+      const got = [];
+      for (let i = 0; i < n; i++) { await doubleTap(p, `.jline >> nth=${i}`); got.push(await open1()); }
+      eq('a double tap on a line opens this line and leaves it open', got, Array.from({ length: n }, (_, i) => [i]));
+      const all = await rest();
+      await p.tap2(T('visor-lines'));
+      await p.waitForTimeout(80);
+      const marked = (await p.$$eval('.jline.hl .tk', (ls) => ls.map((l) => l.textContent))).filter((t) => wrong.includes(t)).length;
+      eq(`the glasses say how many of the three lines are wrong (${marked})`, (await p.textContent('.toasts')).includes(marked > 1 ? `Среди подсвеченных строк ошибок: ${marked}` : 'Ошибка — в одной из подсвеченных строк'), true);
+      for (let i = 0; i < n && !(await p.visible(T('fix'))); i++) {
+        await p.locator(`.jline >> nth=${i}`).evaluate((e) => e.scrollIntoView({ block: 'center' }));
+        await p.tap2(`.jline >> nth=${i}`);
+        await p.waitForTimeout(80);
+      }
+      await p.tap(T('fix')); // at once: a quick tap in another place is not the second half of a double one
+      await p.waitForTimeout(100);
+      const left = await rest();
+      eq('one mistake is found, a part is left', left > 0 && left < all, true);
+      await p.reload();
+      await p.waitForTimeout(350);
+      await p.tap2(T('continue'));
+      await p.waitForSelector(T('recount'));
+      await search();
+      eq('after a reload it stays found', [await rest(), await p.locator('.jline.done').count()], [left, 1]);
+      await p.tap2(T('not-found'));
+      await p.waitForTimeout(760);
+      await p.tap(T('not-found'));
+      await p.waitForTimeout(100);
+      eq('only the rest is lost', digits((await p.textContent('.card.results')).match(/Недостача([^З]*)/)[1]), String(left));
+      await steps(p, (s) => s === 'morning');
+      eq('and the morning does not call the fund unhurt', /фонд не пострадал/.test(await p.textContent('.panel')), false);
+      eq('evening search: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async fullStorage() { // the page can read but not write
+      const p = await open(PHONE, 2);
+      await p.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; });
+      await p.tap2(T('continue'));
+      await steps(p, () => p.visible(T('lunch-ok')));
+      eq('when nothing can be saved, the lunch card says so', [/Игра сохранена/.test(await p.textContent('.card.lunch')), /не закрывай вкладку/.test(await p.textContent('.card.lunch'))], [false, true]);
+      await steps(p, (s) => s === 'results');
+      await p.tap2(T('report'));
+      eq('and the report still has the whole day', /День 2 — обслужено: 7/.test(await p.inputValue(T('report-text'))), true);
+      eq('full storage: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async quickFirstTap() { // right after a new screen a double tap presses nothing, but a quick tap elsewhere counts
+      for (const quick of [true, false]) {
+        const p = await open(PHONE, 2);
+        await p.tap2(T('continue'));
+        await steps(p, (s, sol) => s === 'shift' && sol.op === 'withdraw' && sol.step === 'enter');
+        await p.waitForTimeout(300);
+        await p.keyboard.type((await p.bank('solution')).arg);
+        await p.evaluate(() => { // when the tray appears and when the finger comes down
+          new MutationObserver(() => { if (!window.__at && document.querySelector('.tray')) window.__at = performance.now(); }).observe(document.querySelector('.panel'), { childList: true, subtree: true });
+          window.addEventListener('pointerdown', () => (window.__down = performance.now()), true);
+        });
+        const b = await p.locator(T('enter-ok')).boundingBox();
+        const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+        await p.touchscreen.tap(x, y);
+        await p.waitForSelector('.tray');
+        const [far, under] = await p.evaluate(([px, py]) => {
+          const notes = [...document.querySelectorAll('[data-denom]')].map((n) => { const r = n.getBoundingClientRect(); return { note: n.dataset.denom, x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+          return [notes.find((n) => Math.hypot(n.x - px, n.y - py) > 90), document.elementFromPoint(px + 6, py - 5)?.closest('[data-denom]')?.dataset.denom ?? 'nothing'];
+        }, [x, y]);
+        await (quick ? p.touchscreen.tap(far.x, far.y) : p.touchscreen.tap(x + 6, y - 5));
+        const soon = await p.evaluate(() => window.__down - window.__at);
+        await p.waitForTimeout(60);
+        const got = digits((await p.textContent('.tray-total')).split('/')[0]);
+        if (soon >= 250) console.log(`note ${quick ? 'a quick tap' : 'a double tap'}: too slow to prove anything (${Math.round(soon)} ms)`);
+        else eq(quick ? 'a quick first tap on the new screen counts' : `a double tap on "Готово" puts no money on the tray (under the finger: ${under})`, got, quick ? far.note : '0');
+        eq('quick taps: no page errors', p.errors, []);
+        await p.context().close();
+      }
+    },
+    async slowDoubleTap() { // 0.33 s after the first tap: nobody has read the question yet, and the finger is over a rate
+      const p = await open(PHONE, 2);
+      await p.tap2(T('continue'));
+      await steps(p, (s, sol) => s === 'shift' && sol.op === 'exchange' && sol.step === 'countIn');
+      await p.tap2(T('feed'));
+      await p.waitForSelector(T('accept'));
+      const b = await p.locator(T('accept')).boundingBox();
+      await p.waitForTimeout(420);
+      await p.evaluate(() => new MutationObserver(() => { if (!window.__at && document.querySelector('.cards')) window.__at = performance.now(); }).observe(document.querySelector('.panel'), { childList: true, subtree: true }));
+      const card = async () => p.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('.card-opt')?.dataset.test ?? 'nothing', [b.x + b.width * 0.75, b.y + b.height / 2]);
+      await p.touchscreen.tap(b.x + b.width * 0.75, b.y + b.height / 2);
+      await p.waitForSelector('.cards');
+      const under = await card();
+      const soon = await p.evaluate(async () => { await new Promise((r) => setTimeout(r, Math.max(0, 330 - (performance.now() - window.__at)))); return performance.now() - window.__at; });
+      await p.touchscreen.tap(b.x + b.width * 0.75, b.y + b.height / 2);
+      await p.waitForTimeout(60);
+      if (soon > 390) console.log(`note a slow double tap: too slow to prove anything (${Math.round(soon)} ms)`);
+      else eq(`a slow double tap chooses no rate (under the finger: ${under})`, (await p.bank('solution')).step, 'choose');
+      eq('slow double tap: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async rateBack() { // the wrong rate can be taken back from both next screens, and the glasses say so
+      const p = await open(PHONE, 2);
+      await p.tap2(T('continue'));
+      await steps(p, (s, sol) => s === 'shift' && sol.op === 'exchange' && sol.step === 'choose');
+      const step = async () => (await p.bank('solution')).step;
+      await p.tap2(T('opt-1'));
+      await p.tap2(T('visor'));
+      eq('the glasses warn about a wrong rate and give no sum', [/Курс не тот/.test(await p.textContent('.hint')), await p.textContent('.ghost')], [true, '']);
+      await p.tap2(T('rechoose'));
+      eq('back from the sum to the rate', await step(), 'choose');
+      await p.tap2(T('opt-1'));
+      await p.waitForTimeout(420);
+      await p.keyboard.type((await p.bank('solution')).arg);
+      await p.tap2(T('enter-ok'));
+      eq('the tray offers the way back too', [await step(), await p.visible(T('rechoose'))], ['payout', true]);
+      await p.screenshot({ path: path.join(out, 'rate-back.png') });
+      await p.tap2(T('rechoose'));
+      await p.tap2(T('opt-0'));
+      await steps(p, (s) => s === 'reconcile');
+      eq('and the drawer matches in the evening', await p.bank('diff'), 0);
+      eq('rate: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async whomToBelieve() { // day 1, the client who counted wrong at home: the rule is in sight, the button names who comes
+      const p = await open(PHONE);
+      await p.tap2(T('new'));
+      await steps(p, (s) => s === 'shift');
+      await p.bank('timeScale', 4);
+      await p.waitForSelector(`${T('next')}:not([disabled])`);
+      eq('the button names who comes', /^Следующий: К-001/.test((await p.textContent(T('next'))).trim()), true);
+      await steps(p, (s, sol) => s === 'shift' && sol.step === 'check');
+      const tip = () => p.textContent('.check .w-title small');
+      const before = await tip();
+      await p.tap2(T('row-0'));
+      const flagged = [await tip(), (await p.textContent(T('check-ok'))).trim()];
+      await p.screenshot({ path: path.join(out, 'flagged.png') });
+      await p.tap2(T('row-0'));
+      eq('a flagged row says how to take the mark off', [/отметка снимется/.test(flagged[0]), /не так/.test(flagged[1]), (await tip()) === before], [true, true, true]);
+      await steps(p, (s, sol) => s === 'shift' && sol.step === 'enter' && sol.ticket === 'К-006');
+      await p.waitForTimeout(150);
+      eq('two different sums: the rule is in sight', [/Тут ровно/.test(await p.textContent('.bubble')), (await p.textContent('.source')).trim(), await p.visible(T('rule'))], [true, 'Машинка: 950\u00a0000\u00a0сум', true]);
+      await p.screenshot({ path: path.join(out, 'whom-to-believe.png') });
+      await p.keyboard.type((await p.bank('solution')).arg);
+      await p.tap2(T('enter-ok'));
+      await p.waitForTimeout(80);
+      eq('and the client agrees with the machine', /сосчитали неверно/.test(await p.textContent('.card.result')), true);
+      eq('whom to believe: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async trayStaysPut() { // a tray that grows moves the buttons, and the click after the touch lands on another one
+      for (const [width, height] of [[667, 375], [360, 640], [320, 568], [768, 1024]]) {
+        const p = await open({ ...PHONE, viewport: { width, height } }, 2);
+        await p.tap2(T('continue'));
+        await steps(p, (s, sol) => s === 'shift' && sol.step === 'payout');
+        await p.waitForTimeout(300);
+        const y0 = (await p.locator('[data-denom="1000"]').boundingBox()).y;
+        const all = await p.$$eval('[data-denom]', (cs) => cs.map((c) => c.dataset.denom));
+        for (const d of all) await p.tap(`[data-denom="${d}"]`);
+        const y1 = (await p.locator('[data-denom="1000"]').boundingBox()).y;
+        eq(`${width}x${height}: one tap on each note, nothing moves and nothing is lost`, [digits((await p.textContent('.tray-total')).split('/')[0]), Math.round(y1 - y0)], ['388000', 0]);
+        eq(`${width}x${height}: no page errors`, p.errors, []);
+        await p.context().close();
+      }
+    },
+    async lunchUnderFinger() { // at 13:00 the lunch card replaces "Next": a finger that is already down must press nothing
+      const p = await open(PHONE, 2);
+      await p.tap2(T('continue'));
+      await steps(p, async (s, sol) => s === 'shift' && sol.step === 'shift' && (await p.ready(T('next')))); // the first client of the morning waits and is not called
+      await p.bank('timeScale', 0);
+      await p.waitForTimeout(300);
+      const cdp = await p.context().newCDPSession(p);
+      const b = await p.locator(T('next')).boundingBox();
+      const finger = [{ x: b.x + b.width / 2, y: b.y + b.height / 2, id: 1 }];
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: finger });
+      await p.bank('timeScale', 40);
+      await p.waitForSelector(T('lunch-ok'), { timeout: 15000 });
+      await p.waitForTimeout(400);
+      eq('the lunch break takes the "next" button away', await p.visible(T('next')), false);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: finger });
+      await p.waitForTimeout(200);
+      eq('and the finger that was on it presses nothing', [await p.visible(T('lunch-ok')), (await p.bank('solution')).step], [true, 'shift']);
+      await p.bank('timeScale', 1);
+      await p.tap2(T('lunch-ok'));
+      await p.waitForTimeout(100);
+      eq('after lunch the reception goes on', [await p.visible(T('next')), (await p.bank('clock')) >= 840], [true, true]);
+      eq('lunch: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async titleOptions() {
+      const p = await open(PHONE, 2);
+      await p.tap(T('calm'));
+      await p.tap(T('mute')); // the hand-made save is muted: this switches the sound on
+      await p.tap2(T('continue'));
+      await p.waitForTimeout(100);
+      const st = await p.bank('state');
+      eq('the boxes on the title work for a saved game too', [st.calm, st.muted], [true, false]);
+      await p.tap2(T('open'));
+      await p.reload();
+      await p.waitForTimeout(350);
+      eq('and are remembered', [await p.isChecked(T('calm')), await p.isChecked(T('mute'))], [true, false]);
+      eq('options: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async shop() {
+      const p = await open(PHONE, 2);
+      await p.tap2(T('continue'));
+      await steps(p, (s) => s === 'build');
+      await p.waitForTimeout(300);
+      const rich = (await p.bank('state')).fund;
+      const chairs = async () => (await p.bank('state')).layout.filter((x) => x.id === 'chair').length;
+      const tapCell = async (x, y) => { const c = await cell(p, x, y); await p.touchscreen.tap(c.x, c.y); };
+      await p.tap2(T('cat-chair'));
+      await tapCell(11, 7);
+      await p.waitForTimeout(80);
+      eq('a chair cannot stand where the board is not seen', [await chairs(), /не видно табло/.test(await p.textContent('.toasts'))], [3, true]);
+      await tapCell(3, 2);
+      await tapCell(3, 2);
+      await p.waitForTimeout(500);
+      eq('a double tap buys one chair and asks nothing', [await chairs(), (await p.bank('state')).fund, await p.visible(T('return'))], [4, rich - 250000, false]);
+      await tapCell(3, 2);
+      await p.waitForTimeout(300);
+      eq('a tap on it offers to return it', await p.visible(T('return')), true);
+      await p.tap(T('return'));
+      const b = await p.locator('.actions.dock').boundingBox();
+      await p.touchscreen.tap(b.x + b.width * 0.75, b.y + b.height * 0.6); // the second tap of a nervous finger
+      await p.waitForTimeout(100);
+      eq('a double tap on "return" gives the money back once and does not end the day', [await chairs(), (await p.bank('state')).fund, await p.bank('screen')], [3, rich, 'build']);
+      await p.tap2(T('build-done'));
+      await p.waitForTimeout(100);
+      eq('the button below ends the day', [await p.bank('screen'), (await p.bank('state')).day], ['morning', 3]);
+      eq('shop: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async badNewsStays() {
+      const p = await open(PHONE, 2);
+      await p.tap2(T('continue'));
+      await steps(p, (s, sol) => s === 'shift' && sol.op === 'withdraw' && sol.step === 'check' && sol.arg === null);
+      await p.waitForTimeout(3500); // the praise for the greeting is gone
+      await p.tap(T('row-1'));
+      await p.tap(T('check-ok'));
+      await p.waitForTimeout(80);
+      const said = await p.textContent('.toast.bad');
+      await steps(p, async () => (await p.visible('.toast.ok')) || (await served(p)) >= 7 || !(await p.visible('.toast.bad')) || /Клиент/.test(await p.evaluate(() => document.querySelector('.bubble')?.textContent ?? '')));
+      eq('an explanation of a mistake is long and stays', said.length > 40, true);
+      const id = (await p.bank('solution')).step;
+      for (let i = 0; i < 12 && (await p.bank('screen')) === 'shift'; i++) { await p.bank('step'); await p.waitForTimeout(12); }
+      eq(`praise does not push it off the screen (was at ${id})`, [await p.visible('.toast.bad'), await p.visible('.toast.ok')], [true, false]);
+      eq('bad news: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async leavers() {
+      const p = await open(PHONE, 3);
+      await p.tap2(T('continue'));
+      await steps(p, (s, sol) => s === 'shift' && sol.step === 'greet');
+      const left = () => p.evaluate(() => { try { return JSON.parse(localStorage.getItem('bank-teller-playlog-v1')).clients.filter((c) => c.left).map((c) => c.ticket); } catch { return []; } });
+      await p.bank('timeScale', 60);
+      let said = '';
+      for (let i = 0; i < 200 && !said; i++) { await p.waitForTimeout(50); said = (await p.textContent('.toasts')).match(/К-\d+ не дождался и ушёл/)?.[0] ?? ''; }
+      await p.bank('timeScale', 0);
+      eq('a client who gives up is announced while the hall is hidden', !!said, true);
+      const gone = await left();
+      eq('and is in the report at once', gone.length > 0 && said.startsWith(gone[0]), true);
+      await p.reload();
+      await p.waitForTimeout(350);
+      await p.tap2(T('continue'));
+      await p.waitForTimeout(200);
+      await steps(p, (s) => s === 'results');
+      const all = await left();
+      eq('after a reload nobody has left twice', all.length, new Set(all).size);
+      const lost = Number((await p.textContent('.card.results')).match(/не дождавшись\s*(\d+)/)[1]);
+      eq('the report and the results agree', all.length, lost);
+      eq('leavers: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async examAndFinal() {
+      const p = await open(PHONE, 5);
+      await p.tap2(T('continue'));
+      const card = () => p.evaluate(() => document.querySelector('.card.result')?.textContent ?? '');
+      await steps(p, async () => /Экзамен/.test(await card()));
+      eq('an exam card names the outcome and no money', [/Верно!/.test(await card()), /в фонд/.test(await card())], [true, false]);
+      await steps(p, (s, sol) => s === 'shift' && sol.step === 'greet');
+      let wrong = '';
+      for (let i = 0; i < 40 && !wrong; i++) { // spoil whatever can be spoiled
+        const sol = await p.bank('solution');
+        await p.waitForTimeout(270);
+        if (sol.step === 'talk') await p.tap(T('talk-1'));
+        else if (sol.step === 'choose') await p.tap(T('opt-1'));
+        else await p.bank('step');
+        const text = await card();
+        if (/С ошибкой/.test(text)) wrong = text;
+        else if ((await p.bank('screen')) !== 'shift') break;
+      }
+      eq('a wrong answer at the exam says what was wrong', wrong.length > 60, true);
+      await steps(p, (s) => s === 'final');
+      await p.waitForTimeout(300);
+      await p.tap(T('restart'));
+      await p.tap(T('restart'));
+      await p.waitForTimeout(80);
+      eq('"Start again" asks first, a double tap changes nothing', await p.bank('screen'), 'final');
+      await p.waitForTimeout(750);
+      await p.tap(T('restart'));
+      await p.waitForTimeout(80);
+      eq('the second answer starts a new week', [await p.bank('screen'), await p.visible(T('continue'))], ['title', false]);
+      eq('exam: no page errors', p.errors, []);
+      await p.context().close();
+    },
   };
-  await Promise.all(Object.entries(jobs).map(([n, f]) => f().catch(async (e) => { results.push(false); console.log(`FAIL ${n}: ${String(e).split('\n')[0]}`); })));
+  const filter = process.argv[3] || '';
+  const todo = Object.entries(jobs).filter(([n]) => n.includes(filter));
+  const worker = async () => {
+    for (let j = todo.shift(); j; j = todo.shift()) await j[1]().catch((e) => { results.push(false); console.log(`FAIL ${j[0]}: ${String(e).split('\n')[0]} (line ${(String(e.stack).match(/checks\.cjs:(\d+)/g) || []).map((x) => x.slice(11)).join(' < ')})`); });
+  };
+  await Promise.all(Array.from({ length: 6 }, worker)); // more side by side starve each other and the timing checks lie
   await browser.close();
   const bad = results.filter((r) => !r).length;
   console.log(bad ? `${bad} of ${results.length} checks failed` : `all ${results.length} checks passed`);

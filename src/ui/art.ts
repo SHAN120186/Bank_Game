@@ -55,7 +55,7 @@ export function faceSvg(f: Face, size = 64, extraClass = ''): HTMLSpanElement {
 /** Stylised banknote — deliberately not a copy of any real note. */
 export function noteEl(d: number, usd = false, cls = ''): HTMLElement {
   const color = usd ? '#5f7f5a' : (DENOM_COLOR[d as Denom] ?? '#777');
-  const el = h(`div.note${cls ? `.${cls}` : ''}` as 'div', { style: `--nc:${color}` }, h('span.note-v', {}, usd ? `${d} $` : fmt(d)), h('span.note-c', {}, usd ? 'USD' : 'сум'));
+  const el = h(`div.note${cls ? `.${cls}` : ''}` as 'div', { style: `--nc:${color}` }, h('span.note-v', {}, usd ? `${d}\u00a0$` : fmt(d)), h('span.note-c', {}, usd ? 'USD' : 'сум'));
   return el;
 }
 

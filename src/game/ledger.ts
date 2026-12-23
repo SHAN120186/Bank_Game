@@ -5,17 +5,17 @@ import type { Fingerprint, JournalLine } from './types';
 export const PRESETS: Record<'normal' | 'small' | 'large', { label: string; hint: string; notes: Notes }> = {
   normal: {
     label: 'Обычный',
-    hint: 'на обычный день',
+    hint: 'на любой день',
     notes: { 1000: 40, 2000: 30, 5000: 40, 10000: 40, 20000: 30, 50000: 60, 100000: 60, 200000: 120 },
   },
   small: {
     label: 'Мелкие купюры',
-    hint: 'пенсии, коммунальные, сдача',
+    hint: 'если будут просить мелочь',
     notes: { 1000: 80, 2000: 60, 5000: 100, 10000: 80, 20000: 60, 50000: 60, 100000: 30, 200000: 60 },
   },
   large: {
     label: 'Крупные',
-    hint: 'крупные выдачи',
+    hint: 'если будут снимать миллионы',
     notes: { 1000: 20, 2000: 20, 5000: 20, 10000: 20, 20000: 20, 50000: 40, 100000: 80, 200000: 200 },
   },
 };
@@ -84,7 +84,7 @@ export class Ledger {
     }
     const sum = notesTotal(brought);
     this.receive(brought);
-    this.record({ time, ticket: '—', name: 'Хранилище', kind: 'vault', label: 'Подкрепление из хранилища', amount: sum, actual: sum, replay: `принято ${bundlesText(brought)}, бандероли целые` });
+    this.record({ time, ticket: '—', name: 'Хранилище', kind: 'vault', label: 'Купюры из хранилища', amount: sum, actual: sum, replay: `Принесли ${bundlesText(brought)}, ленты на пачках целые` });
     return brought;
   }
 
@@ -112,58 +112,48 @@ export class Ledger {
     return this.actual() - this.expected();
   }
 
-  /** Which journal lines fit the discrepancy, per fingerprint (rule П13). */
-  candidates(): { fp: Fingerprint; lineIds: number[] }[] {
-    return fingerprints(this.diff(), this.lines);
-  }
-
   /** The line that really caused the difference (actual != amount). */
   culprits(): JournalLine[] {
     return this.lines.filter((l) => l.actual !== l.amount);
   }
 }
 
-/** "100 × 200 000 и 100 × 1 000" */
+/** "3 × 200 000, 1 × 50 000 и 2 × 5 000" */
 export function bundlesText(n: Notes): string {
-  return Object.entries(n)
+  const parts = Object.entries(n)
     .map(([d, c]) => [Number(d), c ?? 0] as const)
     .filter(([, c]) => c > 0)
     .sort((a, b) => b[0] - a[0])
-    .map(([d, c]) => `${c} × ${fmt(d)}`)
-    .join(' и ');
+    .map(([d, c]) => `${c} × ${fmt(d)}`);
+  const last = parts.pop() ?? '';
+  return parts.length ? `${parts.join(', ')} и ${last}` : last;
 }
 
-export function fingerprints(diff: number, all: JournalLine[]): { fp: Fingerprint; lineIds: number[] }[] {
+/** Causes that fit the difference (rule П13), the most telling first. Vault bundles are counted by two people: never suspects. */
+export function fingerprints(diff: number, all: JournalLine[]): Fingerprint[] {
   if (diff === 0) return [];
   const d = Math.abs(diff);
-  const lines = all.filter((l) => l.kind !== 'vault'); // vault bundles are counted by two people: never suspects
-  const out: { fp: Fingerprint; lineIds: number[] }[] = [];
-  if ((DENOMS as readonly number[]).includes(d)) {
-    out.push({ fp: 'note', lineIds: lines.filter((l) => l.amount !== 0).map((l) => l.id) });
-  }
-  const same = lines.filter((l) => Math.abs(l.amount) === d).map((l) => l.id);
-  if (same.length) out.push({ fp: 'line', lineIds: same });
-  const dbl = lines.filter((l) => Math.abs(l.amount) * 2 === d).map((l) => l.id);
-  if (dbl.length) out.push({ fp: 'double', lineIds: dbl });
-  const rate = lines.filter((l) => l.usd && l.rateRight && l.rateUsed && Math.abs(l.usd * (l.rateUsed - l.rateRight)) === d).map((l) => l.id);
-  const rateLike = lines.filter((l) => l.usd && d % l.usd === 0 && d / l.usd <= 200).map((l) => l.id);
-  const r = rate.length ? rate : rateLike;
-  if (r.length) out.push({ fp: 'rate', lineIds: r });
+  const lines = all.filter((l) => l.kind !== 'vault');
+  // a wrong rate: one exchange explains everything, or all the mixed-up exchanges of the day together
+  const mixed = lines.filter((l) => l.usd && l.rateUsed !== l.rateRight).map((l) => Math.abs(l.actual - l.amount));
+  const out: Fingerprint[] = [];
+  if (mixed.includes(d) || mixed.reduce((x, y) => x + y, 0) === d) out.push('rate');
+  // one zero too many: nine tenths of the recorded deposit are missing from the drawer
+  if (lines.some((l) => l.kind === 'deposit' && l.amount * 9 === d * 10)) out.push('zero');
+  if ((DENOMS as readonly number[]).includes(d)) out.push('note');
   return out;
 }
 
 export const FP_LABEL: Record<Fingerprint, string> = {
+  rate: 'Курс доллара',
+  zero: 'Лишний ноль',
   note: 'Одна купюра',
-  line: 'Сумма одной строки',
-  double: 'Двойная сумма строки',
-  rate: 'Разница курсов',
-  none: 'Ни один отпечаток не подходит',
+  none: 'Похожих случаев нет',
 };
 
 export const FP_HINT: Record<Fingerprint, string> = {
-  note: 'Разница равна одной купюре — лишняя или недоданная купюра в какой-то операции.',
-  line: 'Разница равна сумме строки — операция не проведена или проведена дважды.',
-  double: 'Разница вдвое больше строки — операция проведена с обратным знаком.',
-  rate: 'Разница кратна сумме в долларах — перепутана колонка курса.',
-  none: 'Открывай повторы строк по одному.',
+  rate: 'Похоже, в обмене взяли не тот курс. Проверь строки с долларами.',
+  zero: 'Похоже, в сумме взноса лишний ноль. Проверь крупные взносы.',
+  note: 'Разница ровно в одну купюру: где-то дали лишнюю или ошиблись при вводе.',
+  none: 'Открывай строки по одной, начни с самых больших.',
 };

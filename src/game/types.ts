@@ -104,14 +104,20 @@ export interface JournalLine {
   amount: number;
   /** what physically moved through the drawer (hidden until replay) */
   actual: number;
-  /** extra replay info: "поднос 850 000 · поле 650 000" */
+  /** what the evening replay tells about this line, money only: "Машинка насчитала 950 000, записано 1 000 000" */
   replay: string;
   usd?: number;
   rateUsed?: number;
   rateRight?: number;
+  /** found in the evening: the record is corrected or the client has been called */
+  fixed?: boolean;
 }
 
-export type Fingerprint = 'note' | 'line' | 'double' | 'rate' | 'none';
+/** What a cash difference looks like (rule П13). Only causes that can really happen this week. */
+export type Fingerprint = 'rate' | 'zero' | 'note' | 'none';
+
+/** Mistakes nobody mentions at the window: they surface in the evening or days later. */
+export type Hidden = 'wrongPerson' | 'expiredServed' | 'wrongAccount' | 'overTyped' | 'wrongRate' | 'overPaid';
 
 export interface FollowUp {
   day: number; // day on which the client returns

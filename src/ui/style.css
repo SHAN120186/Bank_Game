@@ -15,7 +15,10 @@
   font-family: 'Onest Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
   color: var(--ink);
   background: var(--bg);
+  color-scheme: only light; /* the colours of notes and faces are part of the game */
   -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%; /* an iPhone turned on its side must not enlarge the text */
+  text-size-adjust: 100%;
 }
 
 @supports (height: 1dvh) {
@@ -68,7 +71,7 @@ canvas {
 
 /* arranging the hall needs cells a finger can hit */
 #app[data-screen='build'] {
-  grid-template-rows: auto minmax(200px, min(calc(46 * var(--vh)), 84vw)) 1fr;
+  grid-template-rows: auto minmax(200px, min(calc(43 * var(--vh)), 84vw)) 1fr;
 }
 /* papers first: the hall is only a backdrop here */
 #app[data-screen='reconcile'],
@@ -91,12 +94,27 @@ canvas {
   #app.serving .queue-strip {
     display: flex;
   }
+  /* the evening papers need every line of a small screen */
+  #app[data-screen='reconcile'] .hall-wrap,
+  #app[data-screen='results'] .hall-wrap,
+  #app[data-screen='final'] .hall-wrap {
+    display: none;
+  }
+  #app[data-screen='reconcile'],
+  #app[data-screen='results'],
+  #app[data-screen='final'] {
+    grid-template-rows: auto auto 1fr;
+  }
   #app.serving .panel {
-    padding: 8px 10px calc(10px + env(safe-area-inset-bottom));
+    --pb: calc(10px + env(safe-area-inset-bottom));
+    padding: 8px 10px var(--pb);
     gap: 7px;
   }
-  #app.serving ~ .toasts,
-  #app.serving .toasts {
+  /* no hall to float over: messages cover the top bar, not the client and not the sums */
+  #app.serving .toasts,
+  #app[data-screen='reconcile'] .toasts,
+  #app[data-screen='results'] .toasts,
+  #app[data-screen='final'] .toasts {
     top: calc(4px + env(safe-area-inset-top));
   }
 }
@@ -125,36 +143,167 @@ canvas {
     grid-template-areas: 'top top' 'hall panel';
   }
   #app.serving {
-    grid-template-rows: auto auto minmax(0, 1fr);
-    grid-template-areas: 'top top' 'hall hall' 'panel panel';
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: 'top top' 'panel panel';
   }
   #app.serving canvas.hall {
     display: none;
   }
+  /* every line counts here: the queue sits in the empty middle of the top bar */
+  #app.serving .hall-wrap {
+    grid-area: top;
+    align-self: center;
+    z-index: 1;
+    margin: env(safe-area-inset-top) calc(120px + env(safe-area-inset-right)) 0 calc(238px + env(safe-area-inset-left));
+    overflow: hidden;
+    background: none;
+    border: 0;
+    pointer-events: none;
+  }
+  #app.serving .topbar {
+    grid-row: 1;
+    grid-column: 1 / -1;
+  }
+  #app.serving .topbar .date {
+    display: none;
+  }
   #app.serving .queue-strip {
     display: flex;
-    height: 24px;
+    height: 22px;
+    padding: 0;
+    white-space: nowrap;
+  }
+  #app .toasts {
+    top: calc(4px + env(safe-area-inset-top));
   }
   .topbar {
     padding-top: calc(5px + env(safe-area-inset-top));
     padding-bottom: 5px;
   }
   .panel {
-    padding: 8px calc(12px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+    --pb: calc(8px + env(safe-area-inset-bottom));
+    padding: 6px calc(12px + env(safe-area-inset-right)) var(--pb) calc(12px + env(safe-area-inset-left));
   }
   #app.serving .panel:has(> .widget) {
     display: grid;
-    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-    grid-template-rows: repeat(3, min-content) 1fr;
+    grid-template-columns: minmax(0, 0.75fr) minmax(0, 1.25fr);
+    grid-template-rows: repeat(4, min-content) minmax(0, 1fr);
     align-items: start;
     gap: 8px 12px;
   }
   #app.serving .panel > * {
     grid-column: 1;
   }
+  /* the column is too narrow for the ticket and the buttons side by side: the buttons go below the words */
+  @media (max-width: 799px) {
+    #app.serving .client {
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px 8px;
+    }
+    #app.serving .client .who,
+    #app.serving .client .who-top {
+      display: contents;
+    }
+    #app.serving .client .ticket {
+      flex: 1 1 0;
+    }
+    #app.serving .client .bubble {
+      order: 1;
+      flex: 1 0 100%;
+      margin-top: 0;
+    }
+    #app.serving .client .btn {
+      order: 2;
+      margin-left: 0;
+    }
+  }
+  /* the client stays on the left, only the work on the right scrolls, and its number stays at the top */
   #app.serving .panel > .widget {
     grid-column: 2;
     grid-row: 1 / -1;
+    max-height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 8px 10px;
+    gap: 5px;
+  }
+  #app.serving .panel > .widget > * {
+    flex: none;
+  }
+  /* the sum at the top and the main button at the bottom stay, the middle scrolls */
+  #app.serving .widget > .tray-head {
+    position: sticky;
+    top: -8px;
+    z-index: 2;
+    margin-top: -8px;
+    padding-top: 8px;
+    background: var(--paper);
+  }
+  #app.serving .widget > .actions {
+    position: sticky;
+    bottom: -8px;
+    z-index: 2;
+    margin-bottom: -8px;
+    padding: 2px 0 8px;
+    background: var(--paper);
+  }
+  /* one height whatever lies on the tray: a row more would move the notes under the finger */
+  #app.serving .widget > .tray {
+    height: 44px;
+    min-height: 0;
+    padding: 5px 6px;
+  }
+  #app.serving .widget .btn {
+    min-height: 44px;
+  }
+  #app.serving .widget .btn.seg,
+  #app.serving .widget .by .btn {
+    min-height: 38px;
+  }
+  #app.serving .widget .cell-note {
+    padding: 5px 4px 16px;
+  }
+  #app .recount {
+    gap: 6px;
+  }
+  #app .recount > div {
+    padding: 6px 8px;
+  }
+  #app .recount b {
+    font-size: 13px;
+  }
+  #app .card h1 {
+    font-size: 30px;
+    margin: 0;
+  }
+  #app .lead {
+    font-size: 15px;
+  }
+  #app .stars-move {
+    font-size: 17px;
+    gap: 6px;
+  }
+  #app .card.shop .muted {
+    display: none;
+  }
+  /* what to type and the field on the left, digits on the right: the field never hides */
+  #app.serving .widget.enter {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    grid-template-rows: repeat(5, min-content) 1fr;
+    gap: 6px 8px;
+  }
+  #app.serving .widget.enter > * {
+    grid-column: 1;
+  }
+  #app.serving .widget.enter > .keypad {
+    grid-column: 2;
+    grid-row: 1 / -1;
+  }
+  #app.serving .widget .choices.col > .btn {
+    padding: 8px 12px;
+    min-height: 44px;
   }
 }
 
@@ -293,7 +442,8 @@ canvas.hall {
   grid-area: panel;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 12px 12px calc(20px + env(safe-area-inset-bottom));
+  --pb: calc(20px + env(safe-area-inset-bottom));
+  padding: 12px 12px var(--pb);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -303,6 +453,12 @@ canvas.hall {
   .panel {
     padding-top: 14px;
   }
+}
+
+.stack-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .card {
@@ -368,27 +524,35 @@ canvas.hall {
   padding: 8px 10px;
   line-height: 1.35;
 }
-details.rule.folded {
-  background: none;
-  padding: 0;
-  align-self: flex-end;
+/* the memo folded into a button beside the client's ticket */
+.who-top .btn {
+  flex: none;
 }
-details.rule.folded summary {
-  cursor: pointer;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: #e3f1ee;
-  list-style: none;
+.who-top .btn.help {
+  margin-left: auto;
+  min-height: 36px;
+  min-width: 40px;
+  padding: 4px 10px;
+  border-radius: 18px;
+  font-size: 14px;
   font-weight: 800;
-}
-details.rule.folded[open] {
+  color: #23524f;
   background: #e3f1ee;
-  padding: 8px 10px;
-  border-radius: 10px;
-  align-self: stretch;
+  border-color: #c5e2dc;
+  white-space: nowrap;
+}
+.who-top .btn.help.new {
+  color: #fff;
+  background: var(--teal);
+  border-color: var(--teal);
+}
+@media (max-width: 345px) {
+  .who-top .btn.help span {
+    display: none;
+  }
+  .client .who-top {
+    gap: 4px;
+  }
 }
 .card.outcome.bad {
   border-left: 4px solid var(--red);
@@ -399,8 +563,25 @@ details.rule.folded[open] {
 .card.ok {
   border-left: 4px solid var(--green);
 }
+.card.replay {
+  padding: 8px 12px 12px;
+  margin-bottom: 4px;
+  scroll-margin-bottom: 78px; /* clear of the bar at the bottom */
+}
+.card.replay .btn {
+  width: 100%;
+  margin-top: 4px;
+}
 .card.found {
   border-left: 4px solid var(--green);
+}
+/* what went wrong, in words */
+.card .why {
+  color: #8e2b20;
+  background: #fdecea;
+  border-radius: 10px;
+  padding: 8px 10px;
+  text-align: left;
 }
 .bad {
   color: var(--red);
@@ -412,7 +593,8 @@ details.rule.folded[open] {
   display: flex;
   gap: 8px;
   align-items: center;
-  margin-top: 10px;
+  min-height: 36px;
+  margin-top: 6px;
   font-size: 14px;
 }
 
@@ -495,7 +677,8 @@ kbd {
   margin: 0 6px;
   opacity: 0.6;
 }
-@media (hover: none) {
+/* no key hints without a keyboard, and none in a window as narrow as a phone */
+@media (hover: none), (max-width: 480px) {
   kbd {
     display: none;
   }
@@ -514,14 +697,26 @@ kbd {
 /* the way forward stays in sight under a long list */
 .actions.dock {
   position: sticky;
-  bottom: 0;
+  bottom: calc(-1 * var(--pb)); /* a sticky box keeps clear of the panel's padding, and the list would show below it */
   z-index: 3;
-  margin: -6px 0 -12px;
-  padding: 12px 0 calc(12px + env(safe-area-inset-bottom));
-  background: linear-gradient(#f4efe600, var(--bg) 12px);
+  margin: -4px 0 calc(-1 * var(--pb));
+  padding: 10px 0 calc(12px + env(safe-area-inset-bottom));
+  background: linear-gradient(#f4efe600, var(--bg) 8px);
 }
 .actions > .btn.side {
   flex: 0 0 auto;
+}
+.actions.dock.ask {
+  flex-wrap: wrap;
+}
+.actions.dock.ask p {
+  flex: 3 1 170px;
+  margin: 0;
+  align-self: center;
+  line-height: 1.35;
+}
+.actions.dock.ask .btn {
+  flex: 1 1 auto;
 }
 .actions.col,
 .choices.col {
@@ -597,9 +792,11 @@ svg.face.photo {
   font-weight: 700;
   font-size: 16px;
 }
-.w-title .req {
-  color: var(--terra);
-  font-weight: 600;
+.w-title small {
+  display: inline-block;
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--muted);
 }
 .quote {
   font-size: 16px;
@@ -666,10 +863,6 @@ svg.face.photo {
   border-radius: 10px;
   padding: 8px 10px;
 }
-.pocket-card .code {
-  font: 800 13px ui-monospace, Menlo, monospace;
-  color: var(--terra);
-}
 .note {
   --nc: #777;
   width: 92px;
@@ -729,6 +922,21 @@ svg.face.photo {
   color: var(--teal);
   font-weight: 600;
 }
+/* the number on the machine and the way back to the rate: side by side wherever the column is wide enough */
+.source-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.source-row .source {
+  flex: 1 1 140px;
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+}
+.source-row .btn {
+  flex: 0 0 auto;
+}
 .field-wrap {
   position: relative;
   display: flex;
@@ -769,10 +977,14 @@ svg.face.photo {
   color: var(--muted);
   font-weight: 600;
 }
+/* one line whatever is typed: a second one would push the keys down under the finger */
 .preview {
   font-size: 13px;
+  line-height: 16px;
+  height: 16px;
   color: var(--teal);
-  min-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
   font-variant-numeric: tabular-nums;
 }
 .keypad {
@@ -818,7 +1030,7 @@ svg.face.photo {
   font: inherit;
   color: inherit;
   display: grid;
-  grid-template-columns: 88px 1fr 1fr;
+  grid-template-columns: 96px 1fr 1fr;
   gap: 8px;
   align-items: center;
   text-align: left;
@@ -841,6 +1053,9 @@ svg.face.photo {
   font-weight: 700;
   font-size: 13px;
 }
+.row-label kbd {
+  margin: 0 5px 0 0;
+}
 .cell {
   display: flex;
   flex-direction: column;
@@ -853,7 +1068,7 @@ svg.face.photo {
 }
 .val {
   font-weight: 600;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 /* choose */
@@ -869,6 +1084,7 @@ svg.face.photo {
   flex-direction: column;
   gap: 4px;
   align-items: flex-start;
+  text-align: left;
   background: #fff;
   border: 2px solid var(--line);
   border-radius: 12px;
@@ -882,6 +1098,7 @@ svg.face.photo {
 .card-opt b {
   font-size: 17px;
   font-variant-numeric: tabular-nums;
+  white-space: pre-line; /* the rate stands on its own line, one under the other in both cards */
 }
 .card-opt small {
   color: var(--muted);
@@ -1071,7 +1288,16 @@ svg.face.photo {
   font-size: 11px;
 }
 .recount b {
-  font-size: 16px;
+  font-size: min(16px, 3.6vw); /* a difference of tens of millions fits a narrow phone too */
+  white-space: nowrap;
+}
+@media (max-width: 380px) {
+  .recount {
+    gap: 6px;
+  }
+  .recount > div {
+    padding: 8px;
+  }
 }
 .fps {
   display: flex;
@@ -1113,6 +1339,13 @@ svg.face.photo {
 .jline.hl {
   border-color: #5fc7bd;
   box-shadow: 0 0 0 2px #5fc7bd55;
+}
+.jline.open {
+  border-color: var(--teal);
+  background: #e3f1ee;
+}
+.jline.done {
+  opacity: 0.7;
 }
 .jline .t,
 .jline .tk {
@@ -1195,6 +1428,12 @@ svg.face.photo {
 .cat.dis {
   opacity: 0.5;
 }
+.cat.dis.on {
+  opacity: 1;
+}
+.card.shop p {
+  margin: 4px 0;
+}
 
 /* toasts: over the hall, never over the client's card */
 .toasts {
@@ -1265,6 +1504,19 @@ svg.face.photo {
   padding: 16px;
   z-index: 50;
 }
+/* the dialog is closed, its veil still catches the second half of a double tap */
+.modal-gone {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+}
+/* writing a note: above the phone's keyboard */
+.modal.high {
+  place-items: start center;
+}
+.modal-box:focus {
+  outline: none;
+}
 .modal-box {
   background: var(--bg);
   border-radius: var(--r);
@@ -1298,15 +1550,41 @@ svg.face.photo {
   font: inherit;
   font-size: 16px;
 }
+.report-text {
+  height: clamp(96px, calc(32 * var(--vh)), 260px);
+}
 
 /* short screens (phones, phones on their side, small laptops): a tighter version of every step */
 @media (max-height: 759px) and (max-width: 959px), (max-height: 660px) {
+  /* what the client asked for stays in sight even when the step has to scroll */
+  .serving .panel > .client {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--bg);
+  }
   .serving .widget {
     padding: 10px;
     gap: 7px;
   }
+  /* the tray takes the room that is left, whatever lies on it: the drawer never jumps */
+  .serving .widget.payout {
+    flex: 1 0 auto;
+  }
   .serving .tray {
-    height: 47px;
+    flex: 1 1 47px;
+    height: auto;
+    min-height: 47px;
+    max-height: 128px;
+  }
+  .serving .widget.payout > .actions {
+    margin-top: auto;
+  }
+  .card.shop {
+    padding: 6px 12px;
+  }
+  .card.shop .kicker {
+    display: none;
   }
   .serving .field-wrap {
     height: 48px;
@@ -1318,6 +1596,12 @@ svg.face.photo {
     grid-template-columns: 70px 1fr 1fr;
     padding: 5px 8px;
   }
+  /* room for the number of the key next to the words */
+  @media (hover: hover) and (min-width: 481px) {
+    .serving .check-row {
+      grid-template-columns: 96px 1fr 1fr;
+    }
+  }
   .serving .rule {
     padding: 6px 9px;
     line-height: 1.3;
@@ -1326,6 +1610,21 @@ svg.face.photo {
     padding: 6px 10px;
     font-size: 14px;
     line-height: 1.3;
+  }
+}
+/* the visible part of an iPhone SE: every step still fits without scrolling */
+@media (max-height: 600px) and (max-width: 959px) and (orientation: portrait) {
+  .serving .widget {
+    gap: 6px;
+  }
+  .serving .field-wrap {
+    height: 42px;
+  }
+  .serving .keypad {
+    gap: 5px;
+  }
+  .serving .btn.key {
+    min-height: 40px;
   }
 }
 

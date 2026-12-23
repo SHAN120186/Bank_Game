@@ -42,8 +42,8 @@ function makeWithdraw(rng: Rng, day: number, trap: WithdrawData['trap'], amount?
   if (trap === 'expired') expires = fmtDate(addDays(today, -1));
   if (trap === 'face') {
     // someone else came with the owner's document: the live face differs in one stable trait,
-    // and only in a trait that is visible on both portraits
-    liveFace = impostor(rng, liveFace, comparableTraits(docFace, liveFace)).face;
+    // and only in a trait that is visible on both portraits (two pixels of an ear on a phone are not)
+    liveFace = impostor(rng, liveFace, comparableTraits(docFace, liveFace).filter((t) => t !== 'ears')).face;
   }
   if (trap === 'name') docName = nearName(rng, p.name);
   const pref: WithdrawData['pref'] = rng.chance(0.25) ? (rng.chance(0.5) ? 'large' : 'small') : 'none';

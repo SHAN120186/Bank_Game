@@ -8,7 +8,11 @@
 //   PRESET=normal|small|large   morning set of notes
 //   SEED=1                  same week every time
 //   START=1 DAYS=5          first and last day to play (days can run side by side)
+//   GIVEUP=1                do not look for the evening difference, close the day with it
 const { chromium } = require('playwright');
+const { audit } = require('./audit.cjs');
+const { startAt } = require('./save.cjs');
+const { servePage } = require('./serve.cjs');
 const path = require('path');
 const fs = require('fs');
 
@@ -20,45 +24,16 @@ const PRESET = process.env.PRESET || 'normal';
 const SEED = Number(process.env.SEED || 1);
 const START = Number(process.env.START || 1);
 const DAYS = Number(process.env.DAYS || 5);
-const FILE = process.env.FILE || path.join(__dirname, '..', '..', 'dist', 'index.html');
+const GIVEUP = !!process.env.GIVEUP;
 
 let rs = SEED * 7919 + 13;
 const rnd = () => ((rs = (rs * 1103515245 + 12345) % 2147483648) / 2147483648);
 const T = (id) => `[data-test="${id}"]`;
 const digits = (s) => (s || '').replace(/\D/g, '');
 
-/** Runs in the page: what would annoy a person on this screen. */
-function audit() {
-  const bad = [];
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const panel = document.querySelector('.panel');
-  const pr = panel.getBoundingClientRect();
-  const name = (el) => (el.getAttribute('data-test') || el.className || el.tagName).toString().slice(0, 40);
-  if (document.documentElement.scrollWidth > vw + 1) bad.push('page scrolls sideways');
-  if (panel.scrollWidth > panel.clientWidth + 1) bad.push('panel scrolls sideways');
-  const main = panel.querySelector('.btn.primary');
-  if (main) {
-    const r = main.getBoundingClientRect();
-    if (r.bottom > Math.min(vh, pr.bottom) + 1 || r.top < pr.top - 1) bad.push(`main button out of sight: ${name(main)}`);
-  }
-  for (const el of panel.querySelectorAll('button, .bubble, .val, .rule, .source, .field, td, .toast')) {
-    const r = el.getBoundingClientRect();
-    if (!r.width) continue;
-    if (r.right > vw + 1 || r.left < -1) bad.push(`sticks out: ${name(el)}`);
-    if (el.scrollWidth > el.clientWidth + 2 && el.tagName !== 'SPAN') bad.push(`text does not fit: ${name(el)}`);
-  }
-  for (const el of panel.querySelectorAll('button:not([disabled]):not(.tray-item)')) {
-    const r = el.getBoundingClientRect();
-    if (r.width < 40 || r.height < 36) bad.push(`small target ${Math.round(r.width)}x${Math.round(r.height)}: ${name(el)}`);
-  }
-  const top = document.querySelector('.topbar').getBoundingClientRect();
-  if (top.height > 62) bad.push(`top bar is ${Math.round(top.height)} px high`);
-  return { bad: [...new Set(bad)], scroll: Math.max(0, panel.scrollHeight - panel.clientHeight), hall: Math.round(document.querySelector('.hall-wrap').getBoundingClientRect().height) };
-}
-
 (async () => {
   fs.mkdirSync(out, { recursive: true });
+  const url = await servePage();
   const browser = await chromium.launch();
   const touch = MODE === 'touch';
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1 });
@@ -66,32 +41,22 @@ function audit() {
     let v = s;
     Math.random = () => ((v = (v * 16807) % 2147483647) / 2147483647);
   }, SEED * 101 + 7);
-  if (START > 1) {
-    // a hand-made save of the morning of day START, in the game's own format
-    await ctx.addInitScript(([day, seed]) => {
-      const K = 'bank-teller-save-v1';
-      if (localStorage.getItem(K)) return;
-      const body = JSON.stringify({ version: 1, seed, day, stars: 3, fund: 900000, money: 0, xp: 0, level: 2, rank: 'intern', terminalFixed: day > 2, passwordChanged: true, visorFound: true, followUps: [], outcomes: [], rulesSeen: [], examScore: null, history: [], muted: true, calm: false, closedDay: day - 1 });
-      let h = 0;
-      for (let i = 0; i < body.length; i++) h = (Math.imul(h, 31) + body.charCodeAt(i)) | 0;
-      localStorage.setItem(K, JSON.stringify({ v: 1, c: h, body }));
-    }, [START, SEED * 977]);
-  }
+  if (START > 1) await startAt(ctx, START, SEED * 977);
   const page = await ctx.newPage();
   const errors = [];
   const layout = {};
   const seen = new Set();
   page.on('console', (m) => m.type() === 'error' && errors.push('console: ' + m.text()));
   page.on('pageerror', (e) => errors.push('page error: ' + e));
-  page.on('request', (r) => { if (!/^(file|data|blob):/.test(r.url())) errors.push('external request: ' + r.url()); });
-  await page.goto('file://' + path.resolve(FILE));
+  page.on('request', (r) => { if (r.url() !== url && !/^(data|blob):/.test(r.url())) errors.push('external request: ' + r.url()); });
+  await page.goto(url);
   await page.waitForTimeout(400);
 
   const bank = (f, a) => page.evaluate(([name, arg]) => window.__BANK__[name](arg), [f, a]);
   const has = (sel) => page.evaluate((s) => { const b = document.querySelector(s); return !!b && !b.disabled; }, sel);
   const press = async (sel) => (touch ? page.tap(sel, { timeout: 4000 }) : page.click(sel, { timeout: 4000 }));
   const key = (k) => page.keyboard.press(k);
-  const settle = () => page.waitForTimeout(270); // a new screen ignores taps for a quarter of a second
+  const settle = () => page.waitForTimeout(420); // a new screen ignores a tap in the same place for 0.4 s
   const look = async (id) => {
     if (seen.has(id)) return;
     seen.add(id);
@@ -135,6 +100,8 @@ function audit() {
       let v = String(sol.arg);
       if (wrong) v = sol.op === 'deposit' || sol.op === 'withdraw' ? String(Number(v) + (rnd() < 0.5 ? 50000 : -50000)) : v.slice(0, -1) + ((Number(v.slice(-1)) + 1) % 10);
       if (Number(v) <= 0) v = String(sol.arg);
+      // a refused sum stays in the field: wipe it before typing again
+      for (let left = digits(await page.textContent(T('field'))).length; left > 0; left--) await (MODE === 'keys' ? key('Backspace') : press('[data-key="⌫"]'));
       if (MODE === 'keys') await page.keyboard.type(v);
       else for (let i = 0; i < v.length; ) {
         const three = v.slice(i, i + 3) === '000' && i > 0 && (await has('[data-key="000"]'));
@@ -152,7 +119,7 @@ function audit() {
       if (wrong) row = row === null ? Math.floor(rnd() * n) : null;
       if (row !== null) {
         await (MODE === 'keys' ? key(String(row + 1)) : press(T(`row-${row}`)));
-        if (!/несовпадение/i.test(await page.textContent(T('check-ok')))) await fail('a flagged row did not change the button');
+        if (!/что-то не так/i.test(await page.textContent(T('check-ok')))) await fail('a flagged row did not change the button');
         await look(`${sol.op}-check-flag`);
       }
       return MODE === 'keys' ? key('Enter') : press(T('check-ok'));
@@ -212,7 +179,17 @@ function audit() {
       if (await has(T('result-ok'))) { await look('result'); await (MODE === 'keys' ? key('Enter') : press(T('result-ok'))); stats.clients++; await settle(); continue; }
       const sol = await bank('solution');
       if (sol.step === 'shift') {
-        if (await has(T('next'))) { await look(`d${day}-next`); await bank('timeScale', 1); await (MODE === 'keys' ? key('Enter') : press(T('next'))); await settle(); idle = 0; }
+        if (await has(T('next'))) {
+          await look(`d${day}-next`);
+          await bank('timeScale', 1);
+          // the lunch break may begin at this very moment and take the button away
+          await (MODE === 'keys' ? key('Enter') : press(T('next')).catch(async (e) => {
+            if (!(await has(T('lunch-ok')))) throw e;
+            console.log(`day ${day}: the lunch break took the "next" button away`);
+          }));
+          await settle();
+          idle = 0;
+        }
         else { await bank('timeScale', 25); await page.waitForTimeout(60); if (++idle > 600) { await fail('nobody comes'); break; } }
         continue;
       }
@@ -231,19 +208,51 @@ function audit() {
       await (MODE === 'keys' ? key('Enter') : press(T('recount')));
       await page.waitForSelector(`${T('to-results')}, ${T('not-found')}`, { timeout: 5000 });
       const diff = await bank('diff');
-      const vault = await page.$$eval('.jline', (ls) => ls.filter((l) => /Подкрепление/.test(l.textContent)).length);
+      const vault = await page.$$eval('.jline', (ls) => ls.filter((l) => /Купюры из хранилища/.test(l.textContent)).length);
       stats.topUps += vault;
       if (diff === 0) { await look('recount-ok'); await settle(); await (MODE === 'keys' ? key('Enter') : press(T('to-results'))); stats.recon.push('0'); await settle(); continue; }
       await look('recount-diff');
-      const lines = await page.$$eval('.jline', (ls) => ls.map((l) => l.getAttribute('data-test')));
-      let found = false;
-      for (const l of lines) {
-        await press(T(l));
-        if (await has(T('fix'))) { found = true; await look('recount-found'); break; }
+      if (GIVEUP) {
+        await settle();
+        await press(T('not-found'));
+        await look('recount-giveup');
+        if ((await bank('screen')) !== 'reconcile') await fail('one press closed the day with a shortage');
+        await page.waitForTimeout(750);
+        await press(T('not-found'));
+        stats.recon.push(`${diff} given up`);
+        await settle();
+        continue;
       }
-      stats.recon.push(`${diff} ${found ? 'found' : 'NOT FOUND'}`);
-      if (!found) await fail(`difference ${diff}, but no journal line explains it`);
-      await press(found ? T('fix') : T('not-found'));
+      let finds = 0;
+      let lit = false;
+      for (let guard = 0; guard < 12 && !(await has(T('to-results'))); guard++) {
+        await settle();
+        let lines = await page.$$eval('.jline:not(.done)', (ls) => ls.map((l) => l.getAttribute('data-test')));
+        if (!lit && (await has(T('visor-lines')))) {
+          lit = true;
+          await press(T('visor-lines'));
+          await look('recount-visor');
+          lines = await page.$$eval('.jline.hl', (ls) => ls.map((l) => l.getAttribute('data-test'))); // one of these must be it
+        }
+        let found = false;
+        for (const l of lines) {
+          await settle(); // nobody reads a line in less: a quicker tap counts as the second half of a double one
+          await press(T(l));
+          if (await has(T('fix'))) { found = true; break; }
+          await look('recount-line-ok');
+        }
+        if (!found) { await fail(`difference ${diff}: nothing found in ${lines.length} lines after ${finds} finds`); break; }
+        finds++;
+        await look(`recount-found-${finds}`);
+        await settle();
+        await press(T('fix'));
+      }
+      stats.recon.push(`${diff} found in ${finds}`);
+      if (!errors.length && !(await has(T('to-results')))) await fail(`difference ${diff}: ${finds} mistakes are put right and it is still there`);
+      if (!(await has(T('to-results')))) { await page.waitForTimeout(700); await press(T('not-found')); await page.waitForTimeout(750); await press(T('not-found')); await settle(); continue; }
+      await look('recount-all-found');
+      await settle();
+      await (MODE === 'keys' ? key('Enter') : press(T('to-results')));
       await settle();
       continue;
     }
@@ -264,11 +273,15 @@ function audit() {
         const before = await bank('state');
         if (await page.evaluate((s) => document.querySelector(s)?.classList.contains('dis'), T(`cat-${id}`))) continue;
         await press(T(`cat-${id}`));
-        if (x !== undefined) { await page.waitForTimeout(60); await look(`d${day}-build-picked`); await cell(x, y); }
+        await page.waitForTimeout(60);
+        await look(`d${day}-build-picked${x === undefined ? '-lamp' : ''}`);
+        if (x === undefined) { await settle(); await press(T('buy')); }
+        else await cell(x, y);
         await page.waitForTimeout(80);
         const after = await bank('state');
         if (after.layout.length !== before.layout.length + 1 || after.fund >= before.fund) await fail(`day ${day}: buying ${id} did not work`);
         else stats.built.push(id);
+        await settle();
       }
       await look(`d${day}-build-done`);
       if (day >= DAYS && DAYS < 5) break;
@@ -284,11 +297,12 @@ function audit() {
     await press(T('report'));
     const report = await page.inputValue(T('report-text'));
     fs.writeFileSync(path.join(out, 'report.txt'), report);
-    if (!report.includes('День 5:') || !report.includes('Экзамен')) await fail('the report is incomplete');
+    if (!report.includes('День 5 —') || !report.includes('Экзамен')) await fail('the report is incomplete');
     layout['report'] = await page.evaluate(audit);
     await page.screenshot({ path: path.join(out, 'final-report.png') });
+    await settle();
     await press(T('report-close'));
-    if (START === 1 && !report.includes('День 1:')) await fail('the report lost day 1');
+    if (START === 1 && !report.includes('День 1 —')) await fail('the report lost day 1');
   } else if (DAYS === 5) await fail(`the week did not finish, last screen: ${scr}`);
   const st = await bank('state');
   const summary = { mode: MODE, view: `${W}x${H}`, seed: SEED, wrong: WRONG, preset: PRESET, seconds: Math.round((Date.now() - t0) / 1000), screen: scr, day: st.day, stars: Math.round(st.stars * 100) / 100, exam: st.examScore, fund: st.fund, ...stats, history: st.history.map((d) => `d${d.day}: ${d.served} served, ${d.left} left, diff ${d.diff}${d.found ? ' found' : ''}`), errors };

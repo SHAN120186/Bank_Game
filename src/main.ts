@@ -24,3 +24,16 @@ window.__BANK__ = {
   clock: () => (app.shift ? app.shift.clock : null),
   solution: () => app.debugSolution(),
 };
+
+/** Phones go dark after 30 seconds without a touch, and a player who reads or thinks aloud touches nothing. */
+let awake: WakeLockSentinel | null = null;
+async function stayAwake(): Promise<void> {
+  if (document.visibilityState !== 'visible' || (awake && !awake.released)) return;
+  try {
+    awake = (await navigator.wakeLock?.request('screen')) ?? null;
+  } catch {
+    awake = null; // not allowed (a low battery, an old browser): the phone goes dark as usual
+  }
+}
+window.addEventListener('pointerup', () => void stayAwake());
+document.addEventListener('visibilitychange', () => void stayAwake());
