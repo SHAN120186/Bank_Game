@@ -26,6 +26,9 @@ const eq = (what, got, want) => {
     if (typeof init === 'number') await startAt(ctx, init, 4242 + init);
     else if (Array.isArray(init)) await startAt(ctx, ...init);
     else if (init) await ctx.addInitScript(init);
+    return tab(ctx);
+  };
+  const tab = async (ctx) => { // one more tab with the same game
     const page = await ctx.newPage();
     page.errors = [];
     page.on('pageerror', (e) => page.errors.push(String(e)));
@@ -611,7 +614,8 @@ const eq = (what, got, want) => {
       const p = await open(PHONE, 4);
       await p.tap2(T('continue'));
       eq('day 4: first the torn pack, then the drawer and the doors', [await p.visible(T('torn-count')), await p.visible(T('preset-normal')), await p.visible(T('open'))], [true, false, false]);
-      await p.tap2(T('torn-count'));
+      await p.tap2(T('torn-trust'));
+      eq('"Поверить ленте": the whole answer is in sight', await p.evaluate(() => { const r = document.querySelector('.panel p.bad').getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight; }), true);
       await p.waitForSelector(T('torn-act'));
       await doubleTap(p, T('torn-act'));
       eq('a double tap on the act opens no doors', [await p.bank('screen'), await chosen(p)], ['morning', 'preset-normal']);
@@ -675,6 +679,53 @@ const eq = (what, got, want) => {
       await b.click(T('note-save'));
       eq('a note saved in the old tab adds to the report and erases nothing', [played > before, await log(), await a.evaluate(() => JSON.parse(localStorage.getItem('bank-teller-playlog-v1')).notes.length)], [true, played, 1]);
       eq('two tabs: no page errors', a.errors, []);
+      await a.context().close();
+    },
+    async tabLeftBehind() { // the old tab comes back with a window still open, or after the game was erased for the next player
+      const kept = (p) => p.evaluate(() => { const l = JSON.parse(localStorage.getItem('bank-teller-playlog-v1')); return l && [l.clients.length, l.days.length, l.notes.map((n) => n.text).join(), l.resumed ?? 0]; });
+      const write = async (p, text) => { await p.tap2(T('note')); await p.fill(T('note-text'), text); await p.tap2(T('note-save')); await p.waitForTimeout(450); };
+      const a = await open(PHONE);
+      await a.tap2(T('new'));
+      await steps(a, async (s) => s === 'shift' && (await served(a)) === 2);
+      await a.tap2(T('note'));
+      const b = await tab(a.context());
+      await b.tap2(T('continue'));
+      await write(b, 'вторая');
+      await a.fill(T('note-text'), 'первая');
+      await a.tap2(T('note-save'));
+      eq('a note of the old tab stands beside the note of the new one', await kept(a), [2, 0, 'вторая,первая', 1]);
+      await a.waitForTimeout(500);
+      eq('and the old tab goes back to the title', [await a.bank('screen'), /в другой вкладке/.test(await a.textContent('.toasts'))], ['title', true]);
+      await a.tap2(T('continue'));
+      await a.tap2(T('note'));
+      await steps(b, (s) => s === 'title');
+      await b.tap2(T('continue'));
+      await steps(b, (s) => s === 'morning');
+      const [clients, days] = await kept(b);
+      await a.tap2(T('note-report'));
+      eq('the report opened from the old window has the whole day and erases nothing', [clients, days, await kept(a), /обслужено: 7/.test(await a.inputValue(T('report-text')))], [7, 1, [7, 1, 'вторая,первая', 3], true]);
+      await a.tap2(T('report-close'));
+      await a.waitForTimeout(450);
+      await a.tap2(T('continue'));
+      await steps(a, (s) => s === 'shift');
+      await b.waitForTimeout(450);
+      await b.tap2(T('report'));
+      await b.tap2(T('report-clear'));
+      await b.waitForTimeout(800);
+      await b.click(T('report-clear'));
+      await a.waitForTimeout(500);
+      eq('the game was erased for the next player: the old tab stops and has nothing to write back', [await a.bank('screen'), /стёрли в другой вкладке/.test(await a.textContent('.toasts')), await a.visible(T('continue')), await a.visible(T('report')), await kept(a)], ['title', true, false, false, null]);
+      await a.tap2(T('new'));
+      await steps(a, (s, sol) => s === 'shift' && sol.step === 'enter');
+      await a.waitForTimeout(3000); // the observer talks at the window of the first client…
+      await b.tap2(T('new')); // …and begins anew for the player
+      await b.waitForTimeout(800);
+      await b.click(T('new'));
+      await a.waitForTimeout(500);
+      await a.tap2(T('continue'));
+      await steps(a, async (s) => s === 'shift' && (await served(a)) === 1);
+      eq('and his seconds are not in the report of the next player', await a.evaluate(() => JSON.parse(localStorage.getItem('bank-teller-playlog-v1')).clients.map((c) => c.sec < 3)), [true]);
+      eq('a tab left behind: no page errors', [...a.errors, ...b.errors], []);
       await a.context().close();
     },
     async eveningSearch() { // a day with two mistakes: double taps in the journal, a closed tab in the middle of the search

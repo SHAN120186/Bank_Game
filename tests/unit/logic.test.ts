@@ -11,7 +11,7 @@ import { dayScore, nextStars, rateClient } from '../../src/game/rating';
 import { Rng } from '../../src/game/rng';
 import { OpSession } from '../../src/game/session';
 import { Shift } from '../../src/game/shift';
-import { changedElsewhere, load, newGame, save, SAVE_KEY } from '../../src/game/state';
+import { changedElsewhere, load, newGame, save, SAVE_KEY, wipe } from '../../src/game/state';
 import type { Client } from '../../src/game/types';
 import { find, fromDrawer, memStore, playDay, playSession, solve, until } from './helpers';
 
@@ -350,8 +350,18 @@ describe('save', () => {
     expect(changedElsewhere(store)).toBe(false); // read: this tab knows it now
     store.setItem(SAVE_KEY, mine);
     expect(changedElsewhere(store)).toBe(true);
+    wipe(store); // by this tab: it knows
+    expect([load(store), changedElsewhere(store)]).toEqual([null, false]);
+    save(st, store);
+    const erased = memStore();
+    wipe(erased);
+    save(st, store); // this tab plays on…
+    store.setItem(SAVE_KEY, erased.getItem(SAVE_KEY) as string); // …while the other one erases everything for a new player
+    expect(changedElsewhere(store)).toBe(true);
+    expect([load(store), changedElsewhere(store)]).toEqual([null, false]);
+    save(st, store);
     store.removeItem(SAVE_KEY);
-    expect(changedElsewhere(store)).toBe(false); // wiped or thrown out by the browser: there is nothing newer to go on with
+    expect(changedElsewhere(store)).toBe(false); // thrown out by the browser: there is nothing newer to go on with
     expect(changedElsewhere(null)).toBe(false);
   });
 });

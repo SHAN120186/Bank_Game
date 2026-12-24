@@ -392,7 +392,7 @@ export class App {
     const playing = this.screen !== 'title';
     this.syncLog();
     this.showTitle();
-    if (playing) this.toast('Игра шла дальше в другой вкладке: здесь последнее сохранение', 'info');
+    if (playing) this.toast(this.st ? 'Игра шла дальше в другой вкладке: здесь последнее сохранение' : 'Игру стёрли в другой вкладке', 'info');
   }
 
   private logPurchases(): void {
@@ -422,6 +422,7 @@ export class App {
   }
 
   private showReport(): void {
+    if (changedElsewhere()) this.syncLog();
     this.persistLog();
     openReport(this.log, () => {
       this.shift = null;
@@ -446,6 +447,11 @@ export class App {
     this.shift = null;
     this.showingResult = null;
     this.later = [];
+    // nothing of the game that was here: which rules were shown to whom, the seconds of a client who was not served, his hint
+    this.ruleCounted.clear();
+    this.pend = null;
+    this.ghost = null;
+    this.hintText = null;
     const saved = load();
     this.st = saved;
     const calm = h('input', { type: 'checkbox', id: 'calm', 'data-test': 'calm' }) as HTMLInputElement;
@@ -472,6 +478,7 @@ export class App {
                 const latest = load(); // the title may have been open for a long time
                 this.syncLog();
                 if (!latest) return this.showTitle();
+                latest.opened = (latest.opened ?? 0) + 1;
                 settle(latest);
                 this.log.resumed = (this.log.resumed ?? 0) + 1;
                 this.persistLog();
@@ -510,7 +517,7 @@ export class App {
       forgetUnsaved(this.log, st.day, gone.map((r) => r.ticket));
       for (const r of gone) if (!this.log.clients.some((c) => c.left && c.day === st.day && c.ticket === r.ticket)) this.logLeaver(st.day, r);
       this.screen = 'shift';
-      this.toast('Продолжаем с последнего клиента', 'info');
+      if (this.shift.phase !== 'over') this.toast('Продолжаем с последнего клиента', 'info');
     } else this.goEvening();
   }
 
@@ -521,9 +528,6 @@ export class App {
     this.persistLog();
     const st = newGame(Math.floor(Math.random() * 1e9));
     settle(st);
-    // nothing of the previous player: which rules were shown to whom, seconds of a client who was not served
-    this.ruleCounted.clear();
-    this.pend = null;
     this.startDay(st);
   }
 
@@ -593,6 +597,7 @@ export class App {
       h('div.choices', {}, button('Поверить ленте', () => {
         lock();
         res.replaceChildren(h('p.bad', {}, 'Лента надорвана — верить ей нельзя. Считаем машинкой.'));
+        res.scrollIntoView({ block: 'center' });
         this.after(1800, () => this.tornCount(res));
       }, 'choice ghosty', { 'data-test': 'torn-trust' }), button('Пересчитать машинкой', () => {
         lock();
@@ -613,7 +618,7 @@ export class App {
         if (this.st) this.st.xp += 15;
         this.renderMorning();
       }, 'primary', { 'data-test': 'torn-act' }));
-      res.scrollIntoView({ block: 'nearest' });
+      res.scrollIntoView({ block: 'center' });
     });
   }
 
