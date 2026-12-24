@@ -81,7 +81,7 @@ const eq = (what, got, want) => {
     const el = document.querySelector(q);
     if (!el) return null;
     const r = el.getBoundingClientRect();
-    return [0.1, 0.5, 0.9].every((f) => { const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height * f); return !!e && (el.contains(e) || e.contains(el)) && !e.closest('.client, .topbar, .toasts'); });
+    return [0.1, 0.5, 0.9].every((f) => { const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height * f); return !!e && (el.contains(e) || (e.contains(el) && !!e.closest('#app > *'))) && !e.closest('.client, .topbar, .toasts'); });
   }, sel);
   const cell = (page, x, y) => page.evaluate(([cx, cy]) => {
     const r = document.querySelector('canvas.hall').getBoundingClientRect();
@@ -500,6 +500,10 @@ const eq = (what, got, want) => {
       await p.setViewportSize({ width: 390, height: 548 });
       await p.waitForTimeout(80);
       eq('and follows it', [await unit(), await height()], ['5.48px', 0]);
+      // Safari with its bars folded: the page's own box is lower than the window
+      await p.evaluate(() => (document.documentElement.style.height = '300px'));
+      const page = await p.evaluate(() => { scrollTo(0, 50); return [getComputedStyle(document.documentElement).overflowY, scrollY]; });
+      eq('a finger cannot pull the page and reload the game, and nothing is cut off below', [...page, await inSight(p, T('new'))], ['hidden', 0, true]);
       eq('no dvh: no page errors', p.errors, []);
       await p.context().close();
       const old = await open(PHONE, () => { delete Element.prototype.replaceChildren; });
