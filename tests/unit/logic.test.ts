@@ -11,6 +11,7 @@ import { dayScore, nextStars, rateClient } from '../../src/game/rating';
 import { Rng } from '../../src/game/rng';
 import { OpSession } from '../../src/game/session';
 import { Shift } from '../../src/game/shift';
+import { emptyLog, LOG_KEY, loadLog, logChangedElsewhere, saveLog } from '../../src/game/playlog';
 import { changedElsewhere, load, newGame, save, SAVE_KEY, wipe } from '../../src/game/state';
 import type { Client } from '../../src/game/types';
 import { find, fromDrawer, memStore, playDay, playSession, solve, until } from './helpers';
@@ -363,6 +364,21 @@ describe('save', () => {
     store.removeItem(SAVE_KEY);
     expect(changedElsewhere(store)).toBe(false); // thrown out by the browser: there is nothing newer to go on with
     expect(changedElsewhere(null)).toBe(false);
+  });
+
+  it('notices that another tab has written to the report', () => {
+    const store = memStore();
+    const log = emptyLog();
+    saveLog(store, log);
+    expect(logChangedElsewhere(store)).toBe(false);
+    const theirs = JSON.stringify({ ...log, notes: [{ day: 1, where: 'title', text: 'note' }] });
+    store.setItem(LOG_KEY, theirs); // the other tab adds a note
+    expect(logChangedElsewhere(store)).toBe(true);
+    expect(loadLog(store)?.notes).toHaveLength(1);
+    expect(logChangedElsewhere(store)).toBe(false); // read: this tab knows it now
+    store.removeItem(LOG_KEY);
+    expect(logChangedElsewhere(store)).toBe(false); // erased: there is nothing to lose
+    expect(logChangedElsewhere(null)).toBe(false);
   });
 });
 

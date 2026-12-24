@@ -528,6 +528,25 @@ const eq = (what, got, want) => {
       eq('edges of keys: no page errors', p.errors, []);
       await p.context().close();
     },
+    async otherHands() { // a screen reader, and a laptop with a touch screen: a finger rests on one key while the mouse presses another
+      const p = await open({ viewport: { width: 1280, height: 720 }, hasTouch: true }, 2);
+      await p.click(T('continue'));
+      await steps(p, (s, sol) => s === 'shift' && sol.step === 'enter');
+      await p.waitForTimeout(300);
+      const typed = async () => digits(await p.textContent(T('field')));
+      await p.evaluate(() => document.querySelector('[data-key="6"]').dispatchEvent(new PointerEvent('click', { bubbles: true, cancelable: true, detail: 1, pointerType: '' })));
+      eq('the click of a screen reader types', await typed(), '6');
+      await p.evaluate(() => document.querySelector('[data-key="⌫"]').click());
+      const send = await fingers(p);
+      const [five, two] = [await middle(p, '[data-key="5"]'), await middle(p, '[data-key="2"]')];
+      await send('touchStart', { ...five, id: 1 });
+      await p.mouse.click(two.x, two.y);
+      await send('touchEnd');
+      await p.waitForTimeout(100);
+      eq('a finger and the mouse type a digit each', await typed(), '52');
+      eq('other hands: no page errors', p.errors, []);
+      await p.context().close();
+    },
     async thumbOnTheTray() { // "по 10" and "Очистить" work while the other thumb is still on a note
       const p = await open(PHONE, 2);
       await p.tap2(T('continue'));
