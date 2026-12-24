@@ -121,7 +121,7 @@ function armClickGuard(): void {
     'click',
     (e) => {
       clicker = undefined;
-      if (e.detail === 0 || mouse) return; // a key, a script or a mouse
+      if (e.detail === 0 || (mouse && (e as PointerEvent).pointerType !== 'touch')) return; // a key, a script or a mouse
       const now = performance.now();
       const near = (px: number) => (f: Finger) => f.spots.some(([x, y]) => Math.hypot(e.clientX - x, e.clientY - y) < px);
       const done = fingers.filter((f) => f.counted);
@@ -165,7 +165,7 @@ export function onTap(el: HTMLElement, fn: () => void): void {
     count();
   });
   el.addEventListener('click', (e) => {
-    if (e.detail > 0 && !mouse && !clicker) return; // two fingers at once: an iPhone may click half-way between them
+    if (e.detail > 0 && !mouse && !clicker && (e as PointerEvent).pointerType !== '') return; // two fingers at once: an iPhone may click half-way between them ('' is a screen reader in Firefox)
     fn();
   });
 }

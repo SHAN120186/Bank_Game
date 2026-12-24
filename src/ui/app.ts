@@ -7,7 +7,7 @@ import { DENOMS, fmt, fmtSum, splitAmount } from '../game/money';
 import { halfStars, xpForLevel, type ServeResult } from '../game/rating';
 import type { Feedback, OpSession } from '../game/session';
 import { fmtClock, Shift, type Outcome } from '../game/shift';
-import { emptyLog, forgetUnsaved, HIDDEN_LABEL, LOG_KEY, loadLog, noteBuild, saveLog, SCREEN_LABEL, STEP_LABEL, type PlayLog } from '../game/playlog';
+import { emptyLog, forgetUnsaved, HIDDEN_LABEL, LOG_KEY, loadLog, logChangedElsewhere, noteBuild, saveLog, SCREEN_LABEL, STEP_LABEL, type PlayLog } from '../game/playlog';
 import { changedElsewhere, load, newGame, save, wipe, type GameState } from '../game/state';
 import type { PlacedItem } from '../game/types';
 import { faceSvg, glassesIcon, starRow } from './art';
@@ -76,6 +76,8 @@ export class App {
   private view = '';
   /** the step stands at its very end, where the main button is */
   private atEnd = false;
+  /** the height of the panel that atEnd is about */
+  private panelH = 0;
   /** rings of the waiting clients: replaces the hall on short screens while someone is at the window */
   private queue = h('div.queue-strip');
   private queueKey = '';
@@ -111,13 +113,10 @@ export class App {
     this.root = root;
     new ResizeObserver(() => this.hall.resize()).observe(this.hallWrap);
     // the phone is turned, or the browser's bars are back: the main button must not slide under the edge
-    const scrolled = (e: Event): void => {
-      const el = e.target as Element;
-      this.atEnd = el.scrollHeight - el.clientHeight - el.scrollTop < 4;
-    };
-    this.panel.addEventListener('scroll', scrolled, { capture: true, passive: true }); // the panel itself or the widget in it
+    this.panel.addEventListener('scroll', () => this.noteEnd(), { capture: true, passive: true }); // the panel itself or the widget in it
     new ResizeObserver(() => {
-      if (this.atEnd && this.screen === 'shift') this.toEnd();
+      this.panelH = this.panel.clientHeight;
+      if (this.atEnd && this.panel.classList.contains('works')) this.toEnd(); // a card with a result is read from its top
     }).observe(this.panel);
     window.addEventListener('keydown', (e) => this.onKeyDown(e));
     window.addEventListener('pointerdown', () => (this.tabbing = false), true);
@@ -385,14 +384,22 @@ export class App {
     if (this.logKept) this.log = loadLog(safeStorage()) ?? emptyLog(deviceLabel());
   }
 
+  /** Before this tab writes to the report: what another tab has written there must stay. */
+  private catchUp(): void {
+    if (changedElsewhere() || logChangedElsewhere(safeStorage())) this.syncLog();
+  }
+
   /** Two tabs with one game: the one that has fallen behind must not write its old day over the newer one. */
   private followOtherTab(): void {
     this.checkTabs = false;
-    if (!changedElsewhere()) return;
+    if (!changedElsewhere()) {
+      this.catchUp();
+      return;
+    }
     const playing = this.screen !== 'title';
     this.syncLog();
     this.showTitle();
-    if (playing) this.toast(this.st ? 'Игра шла дальше в другой вкладке: здесь последнее сохранение' : 'Игру стёрли в другой вкладке', 'info');
+    if (playing) this.toast(this.st ? 'Игру открыли в другой вкладке: здесь последнее сохранение' : 'Игру стёрли в другой вкладке', 'info');
   }
 
   private logPurchases(): void {
@@ -414,7 +421,7 @@ export class App {
     const where = this.whereNow();
     const day = this.st?.day ?? 0;
     openNote(where, (text) => {
-      if (changedElsewhere()) this.syncLog(); // the note may have been open for long: another tab has played on
+      this.catchUp(); // the note may have been open for long: another tab has played on
       this.log.notes.push({ day, where, text });
       this.persistLog();
       this.toast('Заметка сохранена в отчёт', 'ok');
@@ -422,7 +429,7 @@ export class App {
   }
 
   private showReport(): void {
-    if (changedElsewhere()) this.syncLog();
+    this.catchUp();
     this.persistLog();
     openReport(this.log, () => {
       this.shift = null;
@@ -724,6 +731,7 @@ export class App {
       ruleEl.hidden = !on;
       help.setAttribute('aria-expanded', String(on));
       if (on) this.panel.scrollTop = 0;
+      this.noteEnd();
     };
     let fresh = false;
     if (rule) {
@@ -765,12 +773,24 @@ export class App {
     this.toEnd();
   }
 
-  /** If a step does not fit, its work area matters more than the top (on a phone lying on its side only the widget scrolls). */
-  private toEnd(): void {
+  /** What scrolls when a step does not fit: the panel, or the widget in it on a phone lying on its side. */
+  private scroller(): Element {
     const widget = this.panel.querySelector('.widget');
-    const el = widget && getComputedStyle(widget).overflowY === 'auto' ? widget : this.panel;
+    return widget && getComputedStyle(widget).overflowY === 'auto' ? widget : this.panel;
+  }
+
+  /** If a step does not fit, its work area matters more than the top. */
+  private toEnd(): void {
+    const el = this.scroller();
     el.scrollTop = el.scrollHeight;
     this.atEnd = true;
+  }
+
+  /** Does it stand at its end now? While the height is changing the answer would be about the step before. */
+  private noteEnd(): void {
+    if (this.panel.clientHeight !== this.panelH) return;
+    const el = this.scroller();
+    this.atEnd = el.scrollHeight - el.clientHeight - el.scrollTop < 4;
   }
 
   /** The button with the glasses appears on day 2 without a word: its first two clients come with an explanation. */
@@ -871,6 +891,7 @@ export class App {
       this.hintEl.textContent = hint.text;
       this.hintEl.hidden = false;
       this.hintEl.scrollIntoView({ block: 'nearest' });
+      this.noteEnd();
     }
     this.updateVisorBtn(sh);
     if (hint.ghost) this.setGhost?.(hint.ghost);

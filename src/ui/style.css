@@ -205,6 +205,13 @@ canvas {
   #app.serving .panel > * {
     grid-column: 1;
   }
+  /* no room beside the ticket: the buttons go under it, not over the work on the right */
+  #app.serving .client .who-top {
+    flex-wrap: wrap;
+  }
+  #app.serving .client .ticket {
+    flex: 1 1 0;
+  }
   /* the column is too narrow for the ticket and the buttons side by side: the buttons go below the words */
   @media (max-width: 799px) {
     #app.serving .client {
@@ -215,9 +222,6 @@ canvas {
     #app.serving .client .who,
     #app.serving .client .who-top {
       display: contents;
-    }
-    #app.serving .client .ticket {
-      flex: 1 1 0;
     }
     #app.serving .client .bubble {
       order: 1;
@@ -241,6 +245,13 @@ canvas {
   }
   #app.serving .panel > .widget > * {
     flex: none;
+  }
+  /* a sum with its "сум" and an account number in one line, also beside the camera of the phone */
+  #app.serving .field-wrap {
+    padding: 0 8px;
+  }
+  #app.serving .field {
+    font-size: 21px;
   }
   /* the sum at the top and the main button at the bottom stay, the middle scrolls */
   #app.serving .widget > .tray-head {
@@ -1002,6 +1013,21 @@ svg.face.photo {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 6px;
+}
+/* the gap between two keys belongs to both, half to each: a second finger in it would press nothing.
+   Browsers look for a finger up to 1px below and to the right of it, so the halves are 4px and 2px (and 1px of the border) */
+.btn.key,
+.btn.key-ok,
+.btn.seg {
+  position: relative;
+}
+.btn.key::after,
+.btn.key-ok::after,
+.btn.seg::after,
+.cell-note::after {
+  content: '';
+  position: absolute;
+  inset: -3px -5px -5px -3px;
 }
 .btn.key {
   font-size: 22px;

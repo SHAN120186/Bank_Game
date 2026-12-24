@@ -77,9 +77,13 @@ export function noteBuild(log: PlayLog, id: string): void {
   else if (!log.build.endsWith(id)) log.build += ` → ${id}`;
 }
 
+/** What this tab has last read or written of the report: anything else was put there by another tab. */
+let known: string | null = null;
+
 export function loadLog(storage: Pick<Storage, 'getItem'> | null): PlayLog | null {
   try {
-    const raw = storage?.getItem(LOG_KEY);
+    const raw = storage?.getItem(LOG_KEY) ?? null;
+    known = raw;
     if (!raw) return null;
     const v = JSON.parse(raw) as PlayLog;
     return v && v.v === 1 && Array.isArray(v.clients) ? v : null;
@@ -91,8 +95,20 @@ export function loadLog(storage: Pick<Storage, 'getItem'> | null): PlayLog | nul
 /** false: private mode or a full storage, the report lives only in memory. */
 export function saveLog(storage: Pick<Storage, 'setItem'> | null, log: PlayLog): boolean {
   try {
-    storage?.setItem(LOG_KEY, JSON.stringify(log));
+    const raw = JSON.stringify(log);
+    storage?.setItem(LOG_KEY, raw);
+    known = raw;
     return !!storage;
+  } catch {
+    return false;
+  }
+}
+
+/** Another tab has written to the report since. */
+export function logChangedElsewhere(storage: Pick<Storage, 'getItem'> | null): boolean {
+  try {
+    const raw = storage?.getItem(LOG_KEY) ?? null;
+    return raw !== null && raw !== known;
   } catch {
     return false;
   }

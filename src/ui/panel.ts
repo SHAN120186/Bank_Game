@@ -136,7 +136,10 @@ function countIn(st: Extract<Step, { t: 'countIn' }>, s: OpSession, api: PanelAp
     }, 1100);
   };
   const feed = button(h('span', {}, 'В машинку ', h('kbd', {}, 'Пробел')), run, 'primary', { 'data-test': 'feed' });
-  stack.addEventListener('click', run);
+  stack.addEventListener('click', (e) => {
+    e.preventDefault(); // Safari takes such a tap for its own: the next one does not zoom the page
+    run();
+  });
   if (st.resolved && st.pocket !== null) showAccept(); // second render, after the pocket was resolved
   else actions.append(feed);
   api.onKey((e) => {

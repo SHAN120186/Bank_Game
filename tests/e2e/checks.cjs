@@ -488,6 +488,20 @@ const eq = (what, got, want) => {
         await press('[data-key="⌫"]');
       }
       eq('every tap between two rows of keys types one digit', lost, []);
+      const mute = []; // the other thumb is still on "1": the browser makes no click at all
+      for (const [upper, lower] of [['2', '5'], ['5', '8'], ['8', '0']]) {
+        const [one, a, b] = [await middle(p, '[data-key="1"]'), await box(`[data-key="${upper}"]`), await box(`[data-key="${lower}"]`)];
+        for (let y = a.bottom + 0.5; y < b.top; y += 1) {
+          await send('touchStart', { ...one, id: 1 });
+          await send('touchStart', { ...one, id: 1 }, { x: a.x, y, id: 2, radiusX: 11, radiusY: 11 });
+          await send('touchEnd', { ...one, id: 1 });
+          await send('touchEnd');
+          const typed = digits(await p.textContent(T('field')));
+          if (typed !== `1${upper}` && typed !== `1${lower}`) mute.push(`${upper}/${lower} at ${y.toFixed(1)}: ${typed}`);
+          while (digits(await p.textContent(T('field')))) await press('[data-key="⌫"]');
+        }
+      }
+      eq('and so does a second finger there', mute, []);
       await steps(p, (s, sol) => s === 'shift' && sol.step === 'payout');
       await p.waitForTimeout(300);
       const deaf = [];
@@ -560,6 +574,77 @@ const eq = (what, got, want) => {
         eq(`${width}x${height} in the middle of a step: its button is in sight`, await inSight(p, T('check-ok')), true);
       }
       eq('turned phone: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async hintStays() { // the paid hint or the memo is being read when the phone is turned or Safari's bars come back
+      const p = await open({ ...PHONE, viewport: { width: 375, height: 548 } }, [2, 4244]);
+      const turn = async (sel) => {
+        const seen = [await inSight(p, sel)];
+        for (const [width, height] of [[375, 488], [375, 548], [667, 331], [375, 548]]) {
+          await p.setViewportSize({ width, height });
+          await p.waitForTimeout(120);
+          if (width === 375) seen.push(await inSight(p, sel));
+        }
+        return seen;
+      };
+      await p.tap2(T('continue'));
+      await steps(p, (s, sol) => s === 'shift' && sol.op === 'exchange' && sol.step === 'payout');
+      await p.waitForTimeout(300);
+      await p.tap2(T('visor'));
+      eq('the hint stays in sight', await turn('.hint'), [true, true, true, true]);
+      await steps(p, (s, sol) => s === 'shift' && sol.op === 'withdraw' && sol.step === 'check');
+      await p.waitForTimeout(300);
+      if (await p.visible(T('help'))) await p.tap2(T('help'));
+      eq('and so does the memo', await turn(T('rule')), [true, true, true, true]);
+      eq('hint: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async resultFromItsTop() { // the last step stood at its end: the card with the stars is read from the beginning
+      const p = await open({ ...PHONE, viewport: { width: 320, height: 454 } }, 2);
+      await p.tap2(T('continue'));
+      const opened = [];
+      await steps(p, async (s, sol) => {
+        if (s === 'reconcile') return true;
+        if (s === 'shift' && sol.step === 'payout') { // everything but one note
+          let left = Number(sol.arg);
+          const plan = [];
+          for (const d of [200000, 100000, 50000, 20000, 10000, 5000, 2000, 1000]) while (left >= d) { plan.push(d); left -= d; }
+          await p.waitForTimeout(300);
+          for (const d of plan.slice(1)) await p.evaluate((x) => { document.querySelector(`[data-denom="${x}"]`).click(); }, d);
+          await p.evaluate(() => { const m = document.querySelector('.panel'); m.scrollTop = m.scrollHeight; });
+          await p.waitForTimeout(80);
+          await p.tap(T('give'));
+          await p.waitForTimeout(250);
+          if (await p.visible(T('result-ok'))) opened.push(await p.evaluate(() => { const m = document.querySelector('.panel'); return [m.scrollTop, m.scrollHeight > m.clientHeight]; }));
+        }
+        return opened.length > 1;
+      });
+      eq('a long card with the result opens from its top', opened, [[0, true], [0, true]]);
+      eq('result: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async sideWithCamera() { // an iPhone on its side, its camera takes 50px of both sides: nothing lies over the work
+      const p = await open({ ...PHONE, viewport: { width: 812, height: 311 } }, 5);
+      const cdp = await p.context().newCDPSession(p);
+      const insets = Object.fromEntries(Object.entries({ top: 0, left: 50, bottom: 21, right: 50 }).flatMap(([k, v]) => [[k, v], [`${k}Max`, v]]));
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets });
+      await p.click(T('continue'));
+      const over = new Set();
+      let looks = 0;
+      await steps(p, async (s, sol) => {
+        if (s === 'reconcile') return true;
+        if (s !== 'shift' || sol.step === 'shift') return false;
+        const o = await p.evaluate(() => {
+          const work = document.querySelector('.panel > .widget')?.getBoundingClientRect();
+          if (!work) return null;
+          return [...document.querySelectorAll('.panel > .client, .panel > .client *, .panel > .rule')].filter((e) => e.getClientRects().length && e.getBoundingClientRect().right > work.left).map((e) => e.className || e.tagName);
+        });
+        if (o) looks++;
+        for (const x of o ?? []) over.add(`${sol.op} ${sol.step}: ${x}`);
+        return false;
+      });
+      eq('on its side nothing of the client lies over the work', [[...over], looks > 30], [[], true]);
+      eq('on its side: no page errors', p.errors, []);
       await p.context().close();
     },
     async oldPhones() { // no dvh (iOS 14, Chrome 87): the page ends above the browser's bar; and a phone that is too old is told so
@@ -687,13 +772,17 @@ const eq = (what, got, want) => {
       const a = await open(PHONE);
       await a.tap2(T('new'));
       await steps(a, async (s) => s === 'shift' && (await served(a)) === 2);
-      await a.tap2(T('note'));
       const b = await tab(a.context());
+      await write(b, 'с первого экрана');
+      await write(a, 'у окна');
+      eq('a note written on the first screen of another tab stays, and nobody leaves the window', [await kept(a), await a.bank('screen')], [[2, 0, 'с первого экрана,у окна', 0], 'shift']);
+      await a.tap2(T('note'));
       await b.tap2(T('continue'));
       await write(b, 'вторая');
       await a.fill(T('note-text'), 'первая');
       await a.tap2(T('note-save'));
-      eq('a note of the old tab stands beside the note of the new one', await kept(a), [2, 0, 'вторая,первая', 1]);
+      const notes = 'с первого экрана,у окна,вторая,первая';
+      eq('a note of the old tab stands beside the note of the new one', await kept(a), [2, 0, notes, 1]);
       await a.waitForTimeout(500);
       eq('and the old tab goes back to the title', [await a.bank('screen'), /в другой вкладке/.test(await a.textContent('.toasts'))], ['title', true]);
       await a.tap2(T('continue'));
@@ -703,7 +792,7 @@ const eq = (what, got, want) => {
       await steps(b, (s) => s === 'morning');
       const [clients, days] = await kept(b);
       await a.tap2(T('note-report'));
-      eq('the report opened from the old window has the whole day and erases nothing', [clients, days, await kept(a), /обслужено: 7/.test(await a.inputValue(T('report-text')))], [7, 1, [7, 1, 'вторая,первая', 3], true]);
+      eq('the report opened from the old window has the whole day and erases nothing', [clients, days, await kept(a), /обслужено: 7/.test(await a.inputValue(T('report-text')))], [7, 1, [7, 1, notes, 3], true]);
       await a.tap2(T('report-close'));
       await a.waitForTimeout(450);
       await a.tap2(T('continue'));
