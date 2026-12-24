@@ -64,6 +64,8 @@ export interface PlayLog {
   lastDay: number;
   clients: ClientLog[];
   days: DayLog[];
+  /** the evening recount that is still going on: a reload must not hide its seconds and hints, nor a player who has stopped there */
+  recon?: { day: number; sec: number; hints: number };
   notes: NoteLog[];
 }
 
@@ -207,14 +209,16 @@ export function summarize(log: PlayLog): string {
   if (refused) out.push(`Отказов по правилу: ${refused}`);
   if (exam.length) out.push(`Экзамен: пройдено ситуаций ${exam.length}, с ошибкой ${exam.filter((c) => c.noticed || c.offended || c.hidden.length).length}`);
 
-  if (log.days.length) {
+  const hinted = (n?: number): string => (n ? `, подсказок визора: ${n}` : '');
+  if (log.days.length || log.recon) {
     out.push('');
     out.push('По дням:');
     for (const d of log.days) {
       const cash = d.diff === 0 ? 'касса сошлась' : `${d.diff > 0 ? 'излишек' : 'недостача'} ${fmt(Math.abs(d.diff))} сум, ${d.found ? 'причина найдена' : d.rest && d.rest !== d.diff ? `найдено не всё: осталось ${fmt(Math.abs(d.rest))} сум` : 'причина не найдена'}`;
       const bought = !d.bought ? 'вечер ещё не закончен' : d.bought.length ? `покупки: ${d.bought.join(', ')}` : 'без покупок';
-      out.push(`  День ${d.day} — обслужено: ${d.served}, ушли: ${d.left}, ${one(d.meanStars)}★, ${cash}, сверка ${mmss(d.reconSec)}${d.reconHints ? `, подсказок визора: ${d.reconHints}` : ''}, ${bought}`);
+      out.push(`  День ${d.day} — обслужено: ${d.served}, ушли: ${d.left}, ${one(d.meanStars)}★, ${cash}, сверка ${mmss(d.reconSec)}${hinted(d.reconHints)}, ${bought}`);
     }
+    if (log.recon) out.push(`  День ${log.recon.day} — сверка не закончена, прошло ${mmss(log.recon.sec)}${hinted(log.recon.hints)}`);
   }
 
   if (log.notes.length) {

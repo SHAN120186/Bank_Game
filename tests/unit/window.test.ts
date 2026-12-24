@@ -361,6 +361,14 @@ describe('the report', () => {
     expect(said[3]).toContain('причина не найдена'); // a report begun before this number was kept
   });
 
+  it('tells that a player has stopped in the middle of the recount', () => {
+    const log = emptyLog();
+    log.recon = { day: 1, sec: 83.4, hints: 2 };
+    expect(summarize(log).split('\n').at(-1)).toBe('  День 1 — сверка не закончена, прошло 1 мин 23 с, подсказок визора: 2');
+    log.recon.hints = 0;
+    expect(summarize(log).split('\n').at(-1)).toBe('  День 1 — сверка не закончена, прошло 1 мин 23 с');
+  });
+
   it('speaks about the player without guessing who they are', () => {
     const log = emptyLog('390×844');
     log.runs = 3;

@@ -208,6 +208,7 @@ canvas {
   /* no room beside the ticket: the buttons go under it, not over the work on the right */
   #app.serving .client .who-top {
     flex-wrap: wrap;
+    row-gap: 3px;
   }
   #app.serving .client .ticket {
     flex: 1 1 0;
@@ -238,8 +239,7 @@ canvas {
     grid-column: 2;
     grid-row: 1 / -1;
     max-height: 100%;
-    overflow-y: auto;
-    overscroll-behavior: contain;
+    overflow-y: auto; /* and with an open memo the panel after it: the main button may lie below the edge then */
     padding: 8px 10px;
     gap: 5px;
   }
@@ -250,8 +250,12 @@ canvas {
   #app.serving .field-wrap {
     padding: 0 8px;
   }
-  #app.serving .field {
+  #app.serving .field,
+  #app.serving .ghost {
     font-size: 21px;
+  }
+  #app.serving .ghost {
+    left: 8px;
   }
   /* the sum at the top and the main button at the bottom stay, the middle scrolls */
   #app.serving .widget > .tray-head {
