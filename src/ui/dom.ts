@@ -61,8 +61,28 @@ export function confirmButton(label: string, ask: string, run: () => void, cls =
   return b;
 }
 
-/** A touch was counted when the finger went up; the click that follows it must press nothing, wherever the page has moved by then. */
-let counted = false;
+/** One finger on the glass. */
+interface Finger {
+  id: number;
+  /** where it came down and where it left */
+  spots: [number, number][];
+  /** when it left; Infinity while it is down */
+  left: number;
+  /** a key has counted it without waiting for its click: the click, if the browser makes one, is the same press again */
+  counted: boolean;
+}
+/** The click of a finger comes right after it and in the same place… */
+const CLICK_MS = 400;
+const SAME_PX = 3;
+/** …or a little aside: an iPhone hears a finger between two keys where it is, but clicks the key beside it (up to 15 px away). */
+const NEAR_PX = 30;
+/** The last fingers whose click has not come yet, the newest first. */
+let fingers: Finger[] = [];
+/** The finger behind the click that is being heard now: none if it is the second click of a counted finger or belongs to nobody. */
+let clicker: Finger | undefined;
+let mouse = false;
+/** Nothing has happened since a finger was counted: the next click is its own, wherever the browser puts it. */
+let own = false;
 /** The key under a finger that is still down. The next finger counts it first: two thumbs must not swap digits or press "Готово" without the last one. */
 let held: (() => void) | null = null;
 let armed = false;
@@ -71,21 +91,47 @@ function armClickGuard(): void {
   armed = true;
   window.addEventListener(
     'pointerdown',
-    () => {
-      counted = false;
+    (e) => {
+      const now = performance.now();
+      own = false;
+      mouse = e.pointerType === 'mouse';
+      if (e.isPrimary) for (const f of fingers) f.left = Math.min(f.left, now); // no other finger is down
+      fingers = fingers.filter((f) => now - f.left < CLICK_MS);
+      if (!mouse) fingers.unshift({ id: e.pointerId, spots: [[e.clientX, e.clientY]], left: Infinity, counted: false });
       held?.();
     },
     true,
   );
-  window.addEventListener('pointercancel', () => (held = null), true); // the page is being scrolled: nothing was pressed
+  for (const type of ['pointerup', 'pointercancel'] as const) {
+    window.addEventListener(
+      type,
+      (e) => {
+        if (type === 'pointercancel') held = null; // the page is being scrolled: nothing was pressed
+        const f = fingers.find((x) => x.id === e.pointerId);
+        if (!f) return;
+        f.spots.push([e.clientX, e.clientY]);
+        f.left = performance.now();
+      },
+      true,
+    );
+  }
   window.addEventListener(
     'click',
     (e) => {
-      if (counted && e.detail > 0) {
+      clicker = undefined;
+      if (e.detail === 0 || mouse) return; // a key, a script or a mouse
+      const now = performance.now();
+      const near = (px: number) => (f: Finger) => f.spots.some(([x, y]) => Math.hypot(e.clientX - x, e.clientY - y) < px);
+      const done = fingers.filter((f) => f.counted);
+      const waiting = fingers.filter((f) => !f.counted && f.left < Infinity);
+      const again = done.filter((f) => now - f.left < CLICK_MS).find(near(SAME_PX)) ?? (own && !waiting.some(near(SAME_PX)) ? done[0] : undefined);
+      own = false;
+      if (again) {
+        // a counted finger must press nothing more, wherever the page has moved by now
         e.preventDefault();
         e.stopImmediatePropagation();
-      }
-      counted = false;
+      } else clicker = waiting.find(near(NEAR_PX));
+      fingers = fingers.filter((f) => f !== again && f !== clicker);
     },
     true,
   );
@@ -93,30 +139,39 @@ function armClickGuard(): void {
 
 /** For keys pressed in a hurry: a browser makes no click when two thumbs overlap, so every finger is counted by itself. */
 export function onTap(el: HTMLElement, fn: () => void): void {
-  let done = false; // this very touch is counted already
+  let finger: Finger | undefined;
   armClickGuard();
   const count = (): void => {
     held = null;
-    if (!el.isConnected) return;
-    done = true;
-    counted = true;
+    if (!finger || !el.isConnected) return;
+    finger.counted = own = true;
     fn();
   };
   el.addEventListener('pointerdown', (e) => {
-    done = false;
-    if (e.pointerType !== 'mouse') held = count;
+    if (e.pointerType === 'mouse') return; // a mouse always clicks
+    finger = fingers.find((f) => f.id === e.pointerId);
+    held = count;
   });
   el.addEventListener('pointerup', (e) => {
-    if (held !== count) return; // a mouse, or the next finger has counted it
+    if (held !== count || finger?.id !== e.pointerId) return; // a mouse, or the next finger has counted it
     held = null;
     const r = el.getBoundingClientRect();
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return; // slid off: if it is still a tap for the browser, a click follows
     count();
   });
   el.addEventListener('click', (e) => {
-    if (e.detail > 0 && done) return; // the same touch again
+    if (e.detail > 0 && !mouse && !clicker) return; // two fingers at once: an iPhone may click half-way between them
     fn();
   });
+}
+
+/** A button for fingers in a hurry. */
+export function quickButton(label: Child, run: () => void, cls = '', extra: Attrs = {}): HTMLButtonElement {
+  const b = button(label, () => {}, cls, extra);
+  onTap(b, () => {
+    if (!b.disabled) run();
+  });
+  return b;
 }
 
 /** Two quick taps on one thing are one tap of an unsure finger: the second must not undo the first. */

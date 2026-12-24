@@ -56,6 +56,8 @@ export interface PlayLog {
   /** build stamp(s) this tester played, in order */
   build?: string;
   runs: number;
+  /** times the game went on from a save: the client at the window starts anew, and the seconds before are lost */
+  resumed?: number;
   /** real seconds of active play */
   playSec: number;
   lastScreen: string;
@@ -153,7 +155,7 @@ export function summarize(log: PlayLog): string {
   out.push('Отчёт о прохождении «Касса» (прототип первой недели)');
   out.push(`Сборка: ${log.build || 'неизвестна'}`);
   out.push(`Устройство: ${log.device || 'неизвестно'}`);
-  out.push(`Активной игры: ${mmss(log.playSec)} · где остановка: день ${log.lastDay || '—'}, ${SCREEN_LABEL[log.lastScreen] ?? log.lastScreen} · игра начата заново (раз): ${Math.max(0, log.runs - 1)}`);
+  out.push(`Активной игры: ${mmss(log.playSec)} · где остановка: день ${log.lastDay || '—'}, ${SCREEN_LABEL[log.lastScreen] ?? log.lastScreen} · игра начата заново (раз): ${Math.max(0, log.runs - 1)}${log.resumed ? ` · продолжена с сохранения (раз): ${log.resumed}` : ''}`);
   // whoever has left gives one star, here as in the results of the day
   const rated = [...served, ...left];
   const mean = rated.reduce((a, c) => a + c.stars, 0) / Math.max(1, rated.length);

@@ -19,6 +19,13 @@
   </head>
   <body>
     <div id="app"></div>
+    <!-- plain old JavaScript on purpose: a browser older than the game (iOS 13, Chrome 85) would show an empty page -->
+    <script>
+      if (!Element.prototype.replaceChildren) {
+        document.getElementById('app').outerHTML =
+          '<p style="margin: 48px 24px; font: 18px/1.5 sans-serif">Этому телефону нужен браузер поновее. iPhone: Настройки → Основные → Обновление ПО, подойдёт iOS 15 и новее. Android: обнови Chrome.</p>';
+      }
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

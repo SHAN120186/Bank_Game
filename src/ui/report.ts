@@ -107,7 +107,8 @@ export function openReport(log: PlayLog, onClear: () => void): void {
         void copyText(text, area).then((ok) => status.replaceChildren(ok ? 'Скопировано — вставь в чат.' : 'Не получилось — выдели текст вручную и скопируй.'));
       }, 'primary', { 'data-test': 'report-copy' }),
       button('Скачать файлом', () => {
-        const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' })), download: 'kassa-otchet.txt' });
+        // not a text type: a phone would offer to open the report in place of the game. The mark in front tells every editor how to read Russian letters
+        const a = h('a', { href: URL.createObjectURL(new Blob(['\ufeff', text], { type: 'application/octet-stream' })), download: 'kassa-otchet.txt' });
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 60000); // an iPhone asks first, and the file must still be there after the answer
         status.replaceChildren('Если файл не появился — нажми «Скопировать текст».');
@@ -143,5 +144,5 @@ export function openNote(where: string, onSave: (text: string) => void, onReport
       onReport();
     }, 'small ghosty', { 'data-test': 'note-report' }),
   );
-  setTimeout(() => area.focus(), 30);
+  area.focus(); // inside the tap itself: an iPhone brings up its keyboard only then
 }
