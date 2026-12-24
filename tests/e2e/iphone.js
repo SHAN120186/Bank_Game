@@ -110,7 +110,8 @@
       const low = rnd() < 0.5;
       const x = r.left + (low ? 0.2 + 0.6 * rnd() : -0.02 + 1.04 * rnd()) * r.width;
       const y = low ? r.bottom - 4 + 9 * rnd() : r.top - 4 + (r.height + 8) * rnd();
-      if (target(x, y)?.node !== el) continue; // the phone would take this finger for another button
+      // the phone would take this finger for another button, or it is exactly half-way and the touch and the click differ
+      if (target(x, y)?.node !== el || ![el, null].includes(button(at(x, y)))) continue;
       await tap(x, y, { hold: 30 + 60 * rnd(), late: rnd() < 0.3 ? 60 + 100 * rnd() : 0 });
       return x < r.left || x > r.right || y < r.top || y > r.bottom;
     }
