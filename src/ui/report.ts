@@ -24,7 +24,10 @@ function modal(o: ModalOpts, ...children: HTMLElement[]): { close: () => void } 
     // the empty veil stays for a moment: the finger that closes the dialog must not press the game under it
     veil.className = 'modal-gone';
     veil.replaceChildren();
-    window.setTimeout(() => veil.remove(), DOUBLE_TAP_MS);
+    window.setTimeout(() => {
+      veil.remove();
+      window.scrollTo(0, 0); // the phone's keyboard has gone by now, and may have left the page shifted
+    }, DOUBLE_TAP_MS);
     app?.removeAttribute('inert');
     window.removeEventListener('keydown', keys, true);
   };

@@ -42,6 +42,11 @@ body {
   /* no pull-to-refresh: a swipe down must not reload the game */
   overscroll-behavior: none;
 }
+/* iPhones before iOS 16.4 pull the page down all the same, unless it cannot move at all.
+   Not on the body: it may be lower than the screen, and would cut off the main button */
+html {
+  overflow: hidden;
+}
 /* taps, not gestures: no double-tap zoom, no text selection under a fast finger.
    On the whole page: an iPhone zooms after two taps on a pile of notes or on a grey button too */
 html,
