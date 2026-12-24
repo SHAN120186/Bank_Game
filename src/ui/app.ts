@@ -113,7 +113,11 @@ export class App {
     this.root = root;
     new ResizeObserver(() => this.hall.resize()).observe(this.hallWrap);
     // the phone is turned, or the browser's bars are back: the main button must not slide under the edge
-    this.panel.addEventListener('scroll', () => this.noteEnd(), { capture: true, passive: true }); // the panel itself or the widget in it
+    const scrolled = (e: Event): void => {
+      const el = e.target as Element; // the panel itself or the widget in it
+      if (el.scrollHeight > el.clientHeight) this.noteEnd(); // no finger has moved what fits: its size has changed
+    };
+    this.panel.addEventListener('scroll', scrolled, { capture: true, passive: true });
     new ResizeObserver(() => {
       this.panelH = this.panel.clientHeight;
       if (this.atEnd && this.panel.classList.contains('works')) this.toEnd(); // a card with a result is read from its top
@@ -730,8 +734,10 @@ export class App {
       if (!ruleEl || !help) return;
       ruleEl.hidden = !on;
       help.setAttribute('aria-expanded', String(on));
-      if (on) this.panel.scrollTop = 0;
-      this.noteEnd();
+      if (on) {
+        this.panel.scrollTop = 0;
+        this.atEnd = false; // it is being read now: a turn of the phone must not take it away
+      } else this.noteEnd();
     };
     let fresh = false;
     if (rule) {
@@ -891,7 +897,7 @@ export class App {
       this.hintEl.textContent = hint.text;
       this.hintEl.hidden = false;
       this.hintEl.scrollIntoView({ block: 'nearest' });
-      this.noteEnd();
+      this.atEnd = false; // it is being read now, like the memo
     }
     this.updateVisorBtn(sh);
     if (hint.ghost) this.setGhost?.(hint.ghost);

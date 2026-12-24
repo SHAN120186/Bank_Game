@@ -627,6 +627,42 @@ const eq = (what, got, want) => {
       eq('hint: no page errors', p.errors, []);
       await p.context().close();
     },
+    async hintAfterTurning() { // the same, opened while the phone lies on its side
+      for (const [side, upright, step] of [[[640, 320], [360, 560], 'payout'], [[812, 311], [375, 629], 'enter']]) {
+        const p = await open({ ...PHONE, viewport: { width: side[0], height: side[1] } }, [2, 4244]);
+        await p.tap2(T('continue'));
+        await steps(p, (s, sol) => s === 'shift' && sol.op === 'exchange' && sol.step === step);
+        await p.waitForTimeout(300);
+        await p.tap2(T('visor'));
+        await p.waitForTimeout(120);
+        await p.setViewportSize({ width: upright[0], height: upright[1] });
+        await p.waitForTimeout(250);
+        eq(`${step}: the hint is still in sight when the phone stands up`, await inSight(p, '.hint'), true);
+        eq('turning: no page errors', p.errors, []);
+        await p.context().close();
+      }
+    },
+    async paleNumber() { // the number that the visor shows lies exactly under the digits being typed
+      for (const [width, height] of [[844, 326], [390, 664]]) {
+        const p = await open({ ...PHONE, viewport: { width, height } }, 3);
+        await p.tap2(T('continue'));
+        await steps(p, (s, sol) => s === 'shift' && sol.step === 'enter');
+        await p.waitForTimeout(300);
+        await p.tap2(T('visor'));
+        const look = () => p.evaluate(() => ['.ghost', '.field'].map((q) => {
+          const el = document.querySelector(q);
+          const words = document.createRange();
+          words.selectNodeContents(el);
+          return [el.textContent.replace(/\D/g, ''), getComputedStyle(el).fontSize, Math.round(words.getBoundingClientRect().left)];
+        }));
+        const right = (await look())[0][0];
+        for (const k of right.slice(0, 3)) await p.tap2(`[data-key="${k}"]`);
+        const [pale, typed] = await look();
+        eq(`${width}x${height}: the pale number of the visor lies under the typed digits`, [pale.slice(1), typed[0].length > 0 && pale[0].startsWith(typed[0])], [typed.slice(1), true]);
+        eq('pale number: no page errors', p.errors, []);
+        await p.context().close();
+      }
+    },
     async resultFromItsTop() { // the last step stood at its end: the card with the stars is read from the beginning
       const p = await open({ ...PHONE, viewport: { width: 320, height: 454 } }, 2);
       await p.tap2(T('continue'));
