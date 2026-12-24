@@ -775,7 +775,7 @@ const eq = (what, got, want) => {
       await p.context().close();
     },
     async trayStaysPut() { // a tray that grows moves the buttons, and the click after the touch lands on another one
-      for (const [width, height] of [[667, 375], [360, 640], [320, 568], [768, 1024]]) {
+      for (const [width, height] of [[667, 375], [360, 640], [320, 568], [768, 1024], [375, 495], [320, 454]]) {
         const p = await open({ ...PHONE, viewport: { width, height } }, 2);
         await p.tap2(T('continue'));
         await steps(p, (s, sol) => s === 'shift' && sol.step === 'payout');

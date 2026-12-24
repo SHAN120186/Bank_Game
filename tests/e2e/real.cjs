@@ -2,7 +2,7 @@
 // (play.cjs drives the game through debug hooks and never touches the widgets.)
 //
 //   node tests/e2e/real.cjs [outDir]
-//   MODE=touch|mouse|keys   how to press (default touch)
+//   MODE=touch|ios|mouse|keys   how to press (default touch; ios: a finger as an iPhone hears it, often beside the button)
 //   VIEW=390x844            screen size
 //   WRONG=0.3               share of deliberately wrong answers (default 0: a perfect player)
 //   PRESET=normal|small|large   morning set of notes
@@ -35,12 +35,13 @@ const digits = (s) => (s || '').replace(/\D/g, '');
   fs.mkdirSync(out, { recursive: true });
   const url = await servePage();
   const browser = await chromium.launch();
-  const touch = MODE === 'touch';
+  const touch = MODE === 'touch' || MODE === 'ios';
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1 });
   await ctx.addInitScript((s) => {
     let v = s;
     Math.random = () => ((v = (v * 16807) % 2147483647) / 2147483647);
   }, SEED * 101 + 7);
+  if (MODE === 'ios') await ctx.addInitScript({ path: path.join(__dirname, 'iphone.js') });
   if (START > 1) await startAt(ctx, START, SEED * 977);
   const page = await ctx.newPage();
   const errors = [];
@@ -54,7 +55,12 @@ const digits = (s) => (s || '').replace(/\D/g, '');
 
   const bank = (f, a) => page.evaluate(([name, arg]) => window.__BANK__[name](arg), [f, a]);
   const has = (sel) => page.evaluate((s) => { const b = document.querySelector(s); return !!b && !b.disabled; }, sel);
-  const press = async (sel) => (touch ? page.tap(sel, { timeout: 4000 }) : page.click(sel, { timeout: 4000 }));
+  const press = async (sel) => {
+    if (MODE !== 'ios') return touch ? page.tap(sel, { timeout: 4000 }) : page.click(sel, { timeout: 4000 });
+    await page.waitForFunction((s) => { const b = document.querySelector(s); return !!b && !b.disabled; }, sel, { timeout: 4000 });
+    await page.waitForTimeout(40);
+    if (await page.evaluate(([s, seed]) => window.__IPHONE__(s, seed), [sel, 1 + Math.floor(rnd() * 1e9)])) stats.beside = (stats.beside || 0) + 1;
+  };
   const key = (k) => page.keyboard.press(k);
   const settle = () => page.waitForTimeout(420); // a new screen ignores a tap in the same place for 0.4 s
   const look = async (id) => {
