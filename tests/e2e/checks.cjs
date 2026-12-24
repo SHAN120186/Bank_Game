@@ -502,6 +502,15 @@ const eq = (what, got, want) => {
         }
       }
       eq('and so does a second finger there', mute, []);
+      for (const k of '12345') await press(`[data-key="${k}"]`);
+      const del = await middle(p, '[data-key="⌫"]');
+      await send('touchStart', { ...del, id: 1 });
+      await send('touchStart', { ...del, id: 1 }, { x: del.x + 14, y: del.y, id: 2 });
+      await send('touchEnd', { ...del, id: 1 });
+      await send('touchEnd');
+      await p.waitForTimeout(800);
+      eq('two fingers on ⌫ erase two digits and nothing more later', digits(await p.textContent(T('field'))), '123');
+      while (digits(await p.textContent(T('field')))) await press('[data-key="⌫"]');
       await steps(p, (s, sol) => s === 'shift' && sol.step === 'payout');
       await p.waitForTimeout(300);
       const deaf = [];

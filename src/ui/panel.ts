@@ -185,6 +185,7 @@ function enter(st: Extract<Step, { t: 'enter' }>, s: OpSession, api: PanelApi): 
   if (back) {
     let timer = 0;
     back.addEventListener('pointerdown', () => {
+      window.clearTimeout(timer); // a second finger on it
       timer = window.setTimeout(() => {
         v = '';
         update();

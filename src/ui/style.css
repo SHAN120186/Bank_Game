@@ -1015,14 +1015,13 @@ svg.face.photo {
   gap: 6px;
 }
 /* the gap between two keys belongs to both, half to each: a second finger in it would press nothing.
-   Browsers look for a finger up to 1px below and to the right of it, so the halves are 4px and 2px (and 1px of the border) */
+   Browsers look for a finger up to 1px below and to the right of it, so the halves are 4px and 2px (and 1px of the border).
+   "Готово" takes no part in it: a tap beside it must not send an unfinished sum */
 .btn.key,
-.btn.key-ok,
 .btn.seg {
   position: relative;
 }
 .btn.key::after,
-.btn.key-ok::after,
 .btn.seg::after,
 .cell-note::after {
   content: '';

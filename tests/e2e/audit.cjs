@@ -13,11 +13,20 @@ function audit() {
     const r = main.getBoundingClientRect();
     if (r.bottom > Math.min(vh, pr.bottom) + 1 || r.top < pr.top - 1) bad.push(`main button out of sight: ${name(main)}`);
   }
+  const spills = (el) => {
+    const frame = getComputedStyle(el, '::after');
+    if (frame.position !== 'absolute' || frame.content !== '""') return el.scrollWidth > el.clientWidth + 2;
+    // a key with the empty frame that catches fingers in the gap: the frame sticks out on purpose, the words must not
+    const words = document.createRange();
+    words.selectNodeContents(el);
+    const [w, r] = [words.getBoundingClientRect(), el.getBoundingClientRect()];
+    return w.right > r.right + 1 || w.left < r.left - 1;
+  };
   for (const el of panel.querySelectorAll('button, .bubble, .val, .rule, .source, .field, td, .toast')) {
     const r = el.getBoundingClientRect();
     if (!r.width) continue;
     if (r.right > vw + 1 || r.left < -1) bad.push(`sticks out: ${name(el)}`);
-    if (el.scrollWidth > el.clientWidth + 2 && el.tagName !== 'SPAN') bad.push(`text does not fit: ${name(el)}`);
+    if (el.tagName !== 'SPAN' && spills(el)) bad.push(`text does not fit: ${name(el)}`);
   }
   for (const el of panel.querySelectorAll('button:not([disabled]):not(.tray-item)')) {
     const r = el.getBoundingClientRect();
