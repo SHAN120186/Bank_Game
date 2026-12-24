@@ -217,7 +217,7 @@ const eq = (what, got, want) => {
       await p.waitForTimeout(750);
       await p.tap(T('report-clear'));
       await p.waitForTimeout(100);
-      eq('"New player" wipes the save and the report', [await p.visible(T('continue')), await p.visible(T('report')), await p.evaluate(() => localStorage.length)], [false, false, 0]);
+      eq('"New player" wipes the save and the report: only a mark for the other tabs is left', [await p.visible(T('continue')), await p.visible(T('report')), await p.evaluate(() => Object.values(localStorage).map((v) => v.replace(/\d+/, 'N')))], [false, false, ['erased N']]);
       eq('new player: no page errors', p.errors, []);
       await p.context().close();
     },
