@@ -56,6 +56,8 @@ export interface PlayLog {
   /** build stamp(s) this tester played, in order */
   build?: string;
   runs: number;
+  /** times the game went on from a save: the client at the window starts anew, and the seconds before are lost */
+  resumed?: number;
   /** real seconds of active play */
   playSec: number;
   lastScreen: string;
@@ -75,9 +77,13 @@ export function noteBuild(log: PlayLog, id: string): void {
   else if (!log.build.endsWith(id)) log.build += ` → ${id}`;
 }
 
+/** What this tab has last read or written of the report: anything else was put there by another tab. */
+let known: string | null = null;
+
 export function loadLog(storage: Pick<Storage, 'getItem'> | null): PlayLog | null {
   try {
-    const raw = storage?.getItem(LOG_KEY);
+    const raw = storage?.getItem(LOG_KEY) ?? null;
+    known = raw;
     if (!raw) return null;
     const v = JSON.parse(raw) as PlayLog;
     return v && v.v === 1 && Array.isArray(v.clients) ? v : null;
@@ -89,8 +95,20 @@ export function loadLog(storage: Pick<Storage, 'getItem'> | null): PlayLog | nul
 /** false: private mode or a full storage, the report lives only in memory. */
 export function saveLog(storage: Pick<Storage, 'setItem'> | null, log: PlayLog): boolean {
   try {
-    storage?.setItem(LOG_KEY, JSON.stringify(log));
+    const raw = JSON.stringify(log);
+    storage?.setItem(LOG_KEY, raw);
+    known = raw;
     return !!storage;
+  } catch {
+    return false;
+  }
+}
+
+/** Another tab has written to the report since. */
+export function logChangedElsewhere(storage: Pick<Storage, 'getItem'> | null): boolean {
+  try {
+    const raw = storage?.getItem(LOG_KEY) ?? null;
+    return raw !== null && raw !== known;
   } catch {
     return false;
   }
@@ -153,7 +171,7 @@ export function summarize(log: PlayLog): string {
   out.push('Отчёт о прохождении «Касса» (прототип первой недели)');
   out.push(`Сборка: ${log.build || 'неизвестна'}`);
   out.push(`Устройство: ${log.device || 'неизвестно'}`);
-  out.push(`Активной игры: ${mmss(log.playSec)} · где остановка: день ${log.lastDay || '—'}, ${SCREEN_LABEL[log.lastScreen] ?? log.lastScreen} · игра начата заново (раз): ${Math.max(0, log.runs - 1)}`);
+  out.push(`Активной игры: ${mmss(log.playSec)} · где остановка: день ${log.lastDay || '—'}, ${SCREEN_LABEL[log.lastScreen] ?? log.lastScreen} · игра начата заново (раз): ${Math.max(0, log.runs - 1)}${log.resumed ? ` · продолжена с сохранения (раз): ${log.resumed}` : ''}`);
   // whoever has left gives one star, here as in the results of the day
   const rated = [...served, ...left];
   const mean = rated.reduce((a, c) => a + c.stars, 0) / Math.max(1, rated.length);

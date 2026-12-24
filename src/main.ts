@@ -4,6 +4,12 @@ import { App } from './ui/app';
 
 const root = document.getElementById('app');
 if (!root) throw new Error('#app missing');
+// iPhones before iOS 15.4 and Chrome before 108: their 100vh is the page without the browser's bars, and the main button would lie under them
+if (!CSS.supports('height', '1dvh')) {
+  const fit = (): void => document.documentElement.style.setProperty('--vh', `${window.innerHeight / 100}px`);
+  fit();
+  window.addEventListener('resize', fit);
+}
 const app = new App(root);
 
 declare global {

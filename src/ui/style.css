@@ -42,7 +42,14 @@ body {
   /* no pull-to-refresh: a swipe down must not reload the game */
   overscroll-behavior: none;
 }
-/* taps, not gestures: no double-tap zoom, no text selection under a fast finger */
+/* iPhones before iOS 16.4 pull the page down all the same, unless it cannot move at all.
+   Not on the body: it may be lower than the screen, and would cut off the main button */
+html {
+  overflow: hidden;
+}
+/* taps, not gestures: no double-tap zoom, no text selection under a fast finger.
+   On the whole page: an iPhone zooms after two taps on a pile of notes or on a grey button too */
+html,
 button,
 summary,
 label,
@@ -176,15 +183,19 @@ canvas {
   #app .toasts {
     top: calc(4px + env(safe-area-inset-top));
   }
-  .topbar {
+  #app .topbar {
     padding-top: calc(5px + env(safe-area-inset-top));
     padding-bottom: 5px;
   }
-  .panel {
+  /* nothing under the camera of the phone, whichever side it is on */
+  #app .panel {
     --pb: calc(8px + env(safe-area-inset-bottom));
     padding: 6px calc(12px + env(safe-area-inset-right)) var(--pb) calc(12px + env(safe-area-inset-left));
   }
-  #app.serving .panel:has(> .widget) {
+  #app:not(.serving) .hall-wrap {
+    padding-left: env(safe-area-inset-left);
+  }
+  #app.serving .panel.works {
     display: grid;
     grid-template-columns: minmax(0, 0.75fr) minmax(0, 1.25fr);
     grid-template-rows: repeat(4, min-content) minmax(0, 1fr);
@@ -193,6 +204,13 @@ canvas {
   }
   #app.serving .panel > * {
     grid-column: 1;
+  }
+  /* no room beside the ticket: the buttons go under it, not over the work on the right */
+  #app.serving .client .who-top {
+    flex-wrap: wrap;
+  }
+  #app.serving .client .ticket {
+    flex: 1 1 0;
   }
   /* the column is too narrow for the ticket and the buttons side by side: the buttons go below the words */
   @media (max-width: 799px) {
@@ -204,9 +222,6 @@ canvas {
     #app.serving .client .who,
     #app.serving .client .who-top {
       display: contents;
-    }
-    #app.serving .client .ticket {
-      flex: 1 1 0;
     }
     #app.serving .client .bubble {
       order: 1;
@@ -230,6 +245,13 @@ canvas {
   }
   #app.serving .panel > .widget > * {
     flex: none;
+  }
+  /* a sum with its "сум" and an account number in one line, also beside the camera of the phone */
+  #app.serving .field-wrap {
+    padding: 0 8px;
+  }
+  #app.serving .field {
+    font-size: 21px;
   }
   /* the sum at the top and the main button at the bottom stay, the middle scrolls */
   #app.serving .widget > .tray-head {
@@ -992,6 +1014,20 @@ svg.face.photo {
   grid-template-columns: repeat(4, 1fr);
   gap: 6px;
 }
+/* the gap between two keys belongs to both, half to each: a second finger in it would press nothing.
+   Browsers look for a finger up to 1px below and to the right of it, so the halves are 4px and 2px (and 1px of the border).
+   "Готово" takes no part in it: a tap beside it must not send an unfinished sum */
+.btn.key,
+.btn.seg {
+  position: relative;
+}
+.btn.key::after,
+.btn.seg::after,
+.cell-note::after {
+  content: '';
+  position: absolute;
+  inset: -3px -5px -5px -3px;
+}
 .btn.key {
   font-size: 22px;
   min-height: 46px;
@@ -1160,6 +1196,7 @@ svg.face.photo {
 }
 .tray-item {
   font: inherit;
+  color: inherit; /* an iPhone paints the text of a button blue */
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1549,9 +1586,18 @@ svg.face.photo {
 .note-text {
   font: inherit;
   font-size: 16px;
+  flex: none; /* on a low screen the box scrolls, the field keeps its lines */
 }
 .report-text {
   height: clamp(96px, calc(32 * var(--vh)), 260px);
+  min-height: 64px;
+}
+/* an iPhone enlarges the page around a field with smaller letters */
+@media (pointer: coarse) {
+  .report-text {
+    font: inherit;
+    font-size: 16px;
+  }
 }
 
 /* short screens (phones, phones on their side, small laptops): a tighter version of every step */
@@ -1625,6 +1671,27 @@ svg.face.photo {
   }
   .serving .btn.key {
     min-height: 40px;
+  }
+}
+/* the lowest screens (an SE with Safari's tall bars, the first SE, enlarged display): no picture of the hall, every line is for the work */
+@media (max-height: 520px) and (max-width: 959px) and (orientation: portrait) {
+  #app[data-screen='title'],
+  #app[data-screen='morning'],
+  #app[data-screen='evening'] {
+    grid-template-rows: auto auto 1fr;
+  }
+  #app[data-screen='title'] .hall-wrap,
+  #app[data-screen='morning'] .hall-wrap,
+  #app[data-screen='evening'] .hall-wrap,
+  #app.serving .hall-wrap {
+    display: none;
+  }
+  /* the number of the step must not hide behind the client */
+  .serving .panel > .client:not(.tells) {
+    position: static;
+  }
+  .serving .tray {
+    min-height: 30px;
   }
 }
 

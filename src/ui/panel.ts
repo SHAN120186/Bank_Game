@@ -5,7 +5,7 @@ import type { OpSession, Step } from '../game/session';
 import type { Lang } from '../game/types';
 import { faceSvg, noteEl } from './art';
 import * as sfx from './audio';
-import { button, enterLabel, h, onTap, steady } from './dom';
+import { button, enterLabel, h, onTap, quickButton, steady } from './dom';
 
 export interface PanelApi {
   /** run a session action, then re-render */
@@ -136,7 +136,10 @@ function countIn(st: Extract<Step, { t: 'countIn' }>, s: OpSession, api: PanelAp
     }, 1100);
   };
   const feed = button(h('span', {}, 'В машинку ', h('kbd', {}, 'Пробел')), run, 'primary', { 'data-test': 'feed' });
-  stack.addEventListener('click', run);
+  stack.addEventListener('click', (e) => {
+    e.preventDefault(); // Safari takes such a tap for its own: the next one does not zoom the page
+    run();
+  });
   if (st.resolved && st.pocket !== null) showAccept(); // second render, after the pocket was resolved
   else actions.append(feed);
   api.onKey((e) => {
@@ -177,15 +180,12 @@ function enter(st: Extract<Step, { t: 'enter' }>, s: OpSession, api: PanelApi): 
   };
   // digits on the left, a column of actions on the right: the whole step fits a phone screen
   const keys = ['1', '2', '3', '⌫', '4', '5', '6', ...(st.unit === 'digits' ? [] : ['000']), '7', '8', '9', '0'];
-  const pad = h(`div.keypad${st.unit === 'digits' ? '.short' : ''}` as 'div', {}, ...keys.map((k) => {
-    const b = button(k, () => {}, `key${k === '⌫' ? ' del' : k === '000' ? ' zeros' : k === '0' ? ' zero' : ''}`, { 'data-key': k, ...(k === '⌫' ? { 'aria-label': 'Стереть' } : {}) });
-    onTap(b, () => press(k));
-    return b;
-  }));
+  const pad = h(`div.keypad${st.unit === 'digits' ? '.short' : ''}` as 'div', {}, ...keys.map((k) => quickButton(k, () => press(k), `key${k === '⌫' ? ' del' : k === '000' ? ' zeros' : k === '0' ? ' zero' : ''}`, { 'data-key': k, ...(k === '⌫' ? { 'aria-label': 'Стереть' } : {}) })));
   const back = pad.querySelector('[data-key="⌫"]');
   if (back) {
     let timer = 0;
     back.addEventListener('pointerdown', () => {
+      window.clearTimeout(timer); // a second finger on it
       timer = window.setTimeout(() => {
         v = '';
         update();
@@ -193,8 +193,7 @@ function enter(st: Extract<Step, { t: 'enter' }>, s: OpSession, api: PanelApi): 
     });
     for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) back.addEventListener(ev, () => window.clearTimeout(timer));
   }
-  const ok = button(enterLabel('Готово'), () => {}, 'primary key-ok', { 'data-test': 'enter-ok' });
-  onTap(ok, submit);
+  const ok = quickButton(enterLabel('Готово'), submit, 'primary key-ok', { 'data-test': 'enter-ok' });
   pad.append(ok);
   api.onGhost((g) => (ghost.textContent = formatVal(g, st.unit)));
   api.onKey((e) => {
@@ -304,10 +303,7 @@ function payout(st: Extract<Step, { t: 'payout' }>, s: OpSession, api: PanelApi)
   let by = 1; // notes per tap: 1 or 10
   const total = h('div.tray-total');
   const trayEl = h('div.tray');
-  const give = button(enterLabel('Отдать клиенту'), () => {}, 'primary', { 'data-test': 'give' });
-  onTap(give, () => {
-    if (!give.disabled) api.act(() => s.payout(tray));
-  });
+  const give = quickButton(enterLabel('Отдать клиенту'), () => api.act(() => s.payout(tray)), 'primary', { 'data-test': 'give' });
   const cells = new Map<number, HTMLElement>();
   const refresh = (): void => {
     const t = notesTotal(tray);
@@ -350,7 +346,7 @@ function payout(st: Extract<Step, { t: 'payout' }>, s: OpSession, api: PanelApi)
     grid.append(cell);
   }
   const steps = [1, 10].map((n) =>
-    button(`по ${n}`, () => {
+    quickButton(`по ${n}`, () => {
       by = n;
       steps.forEach((b, i) => {
         b.classList.toggle('on', [1, 10][i] === n);
@@ -358,7 +354,7 @@ function payout(st: Extract<Step, { t: 'payout' }>, s: OpSession, api: PanelApi)
       });
     }, `seg${n === 1 ? ' on' : ''}`, { 'data-test': `by-${n}`, 'aria-pressed': String(n === 1) }),
   );
-  const clearBtn = button('Очистить', () => {
+  const clearBtn = quickButton('Очистить', () => {
     for (const k of Object.keys(tray)) delete tray[Number(k)];
     refresh();
   }, 'small ghosty', { 'data-test': 'tray-clear' });

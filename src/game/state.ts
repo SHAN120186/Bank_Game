@@ -30,6 +30,8 @@ export interface GameState {
   today?: Outcome[];
   /** last day whose results are already counted: a reload in the evening must not replay it */
   closedDay?: number;
+  /** times it was continued from the title: a tab left behind must see that the game goes on elsewhere, even before the next client is served */
+  opened?: number;
 }
 
 export interface DayRecord {
@@ -120,16 +122,20 @@ export function load(store: StorageLike | null = storage()): GameState | null {
   }
 }
 
+/** A mark stays in place of the save: the other tabs must not play on and write the erased game back. */
 export function wipe(store: StorageLike | null = storage()): void {
   try {
     store?.removeItem(SAVE_KEY);
     known = null;
+    const mark = `erased ${Date.now()}`;
+    store?.setItem(SAVE_KEY, mark);
+    known = mark;
   } catch {
     /* ignore */
   }
 }
 
-/** There is a save, and it is not the one this tab has last read or written: the game has gone on in another tab. */
+/** Another tab has saved or erased the game since this one last read or wrote it. A save thrown out by the browser itself does not count: this tab plays on. */
 export function changedElsewhere(store: StorageLike | null = storage()): boolean {
   try {
     const raw = store?.getItem(SAVE_KEY) ?? null;

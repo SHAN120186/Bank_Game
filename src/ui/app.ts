@@ -7,7 +7,7 @@ import { DENOMS, fmt, fmtSum, splitAmount } from '../game/money';
 import { halfStars, xpForLevel, type ServeResult } from '../game/rating';
 import type { Feedback, OpSession } from '../game/session';
 import { fmtClock, Shift, type Outcome } from '../game/shift';
-import { emptyLog, forgetUnsaved, HIDDEN_LABEL, LOG_KEY, loadLog, noteBuild, saveLog, SCREEN_LABEL, STEP_LABEL, type PlayLog } from '../game/playlog';
+import { emptyLog, forgetUnsaved, HIDDEN_LABEL, LOG_KEY, loadLog, logChangedElsewhere, noteBuild, saveLog, SCREEN_LABEL, STEP_LABEL, type PlayLog } from '../game/playlog';
 import { changedElsewhere, load, newGame, save, wipe, type GameState } from '../game/state';
 import type { PlacedItem } from '../game/types';
 import { faceSvg, glassesIcon, starRow } from './art';
@@ -30,6 +30,7 @@ const OWN_TAP_MS = 300;
 /** Reading time of a message: a long explanation stays longer. */
 const TOAST_MS = 2600;
 const TOAST_MS_PER_CHAR = 70;
+const NOT_SAVED = 'Браузер не даёт сохранить игру: не закрывай вкладку';
 const EMPTY_HALL = startLayout();
 const EXAM_SIZE = 5;
 
@@ -73,6 +74,10 @@ export class App {
   private panelTap = { x: 0, y: 0 };
   private lastTap = { x: 0, y: 0, at: -Infinity };
   private view = '';
+  /** the step stands at its very end, where the main button is */
+  private atEnd = false;
+  /** the height of the panel that atEnd is about */
+  private panelH = 0;
   /** rings of the waiting clients: replaces the hall on short screens while someone is at the window */
   private queue = h('div.queue-strip');
   private queueKey = '';
@@ -107,6 +112,12 @@ export class App {
     root.append(this.top, this.hallWrap, this.panel, this.toasts);
     this.root = root;
     new ResizeObserver(() => this.hall.resize()).observe(this.hallWrap);
+    // the phone is turned, or the browser's bars are back: the main button must not slide under the edge
+    this.panel.addEventListener('scroll', () => this.noteEnd(), { capture: true, passive: true }); // the panel itself or the widget in it
+    new ResizeObserver(() => {
+      this.panelH = this.panel.clientHeight;
+      if (this.atEnd && this.panel.classList.contains('works')) this.toEnd(); // a card with a result is read from its top
+    }).observe(this.panel);
     window.addEventListener('keydown', (e) => this.onKeyDown(e));
     window.addEventListener('pointerdown', () => (this.tabbing = false), true);
     window.addEventListener('pointerup', (e) => (this.lastTap = { x: e.clientX, y: e.clientY, at: performance.now() }), true);
@@ -343,7 +354,9 @@ export class App {
     if (!same) this.panelChanged(); // a redraw of the same screen keeps listening
     clear(this.panel);
     this.panel.append(...(children.filter(Boolean) as HTMLElement[]));
+    this.panel.classList.toggle('works', children.some((c) => !!c?.classList.contains('widget')));
     this.panel.scrollTop = same ? at : 0; // the list does not jump when one card in it changes
+    this.atEnd = false;
   }
 
   // ---------------- playtest log ----------------
@@ -371,14 +384,22 @@ export class App {
     if (this.logKept) this.log = loadLog(safeStorage()) ?? emptyLog(deviceLabel());
   }
 
+  /** Before this tab writes to the report: what another tab has written there must stay. */
+  private catchUp(): void {
+    if (changedElsewhere() || logChangedElsewhere(safeStorage())) this.syncLog();
+  }
+
   /** Two tabs with one game: the one that has fallen behind must not write its old day over the newer one. */
   private followOtherTab(): void {
     this.checkTabs = false;
-    if (!changedElsewhere()) return;
+    if (!changedElsewhere()) {
+      this.catchUp();
+      return;
+    }
     const playing = this.screen !== 'title';
     this.syncLog();
     this.showTitle();
-    if (playing) this.toast('Игра шла дальше в другой вкладке: здесь последнее сохранение', 'info');
+    if (playing) this.toast(this.st ? 'Игру открыли в другой вкладке: здесь последнее сохранение' : 'Игру стёрли в другой вкладке', 'info');
   }
 
   private logPurchases(): void {
@@ -400,6 +421,7 @@ export class App {
     const where = this.whereNow();
     const day = this.st?.day ?? 0;
     openNote(where, (text) => {
+      this.catchUp(); // the note may have been open for long: another tab has played on
       this.log.notes.push({ day, where, text });
       this.persistLog();
       this.toast('Заметка сохранена в отчёт', 'ok');
@@ -407,6 +429,7 @@ export class App {
   }
 
   private showReport(): void {
+    this.catchUp();
     this.persistLog();
     openReport(this.log, () => {
       this.shift = null;
@@ -431,6 +454,11 @@ export class App {
     this.shift = null;
     this.showingResult = null;
     this.later = [];
+    // nothing of the game that was here: which rules were shown to whom, the seconds of a client who was not served, his hint
+    this.ruleCounted.clear();
+    this.pend = null;
+    this.ghost = null;
+    this.hintText = null;
     const saved = load();
     this.st = saved;
     const calm = h('input', { type: 'checkbox', id: 'calm', 'data-test': 'calm' }) as HTMLInputElement;
@@ -441,6 +469,7 @@ export class App {
       st.calm = calm.checked;
       st.muted = mute.checked;
       sfx.setMuted(st.muted);
+      save(st);
     };
     this.setPanel(
       h(
@@ -456,7 +485,10 @@ export class App {
                 const latest = load(); // the title may have been open for a long time
                 this.syncLog();
                 if (!latest) return this.showTitle();
+                latest.opened = (latest.opened ?? 0) + 1;
                 settle(latest);
+                this.log.resumed = (this.log.resumed ?? 0) + 1;
+                this.persistLog();
                 this.resume(latest);
               }, 'primary', { 'data-test': 'continue' })
             : null,
@@ -492,7 +524,7 @@ export class App {
       forgetUnsaved(this.log, st.day, gone.map((r) => r.ticket));
       for (const r of gone) if (!this.log.clients.some((c) => c.left && c.day === st.day && c.ticket === r.ticket)) this.logLeaver(st.day, r);
       this.screen = 'shift';
-      this.toast('Продолжаем с последнего клиента', 'info');
+      if (this.shift.phase !== 'over') this.toast('Продолжаем с последнего клиента', 'info');
     } else this.goEvening();
   }
 
@@ -535,8 +567,9 @@ export class App {
           h('div.choices', {}, button('Сменить сейчас', () => this.password(true), 'choice', { 'data-test': 'pw-change' }), button('Позже', () => this.password(false), 'choice ghosty', { 'data-test': 'pw-later' })),
         ),
       );
+    } else if (plan.tornBundle && !this.tornBundleDone) {
+      cards.push(this.tornBundleCard());
     } else {
-      if (plan.tornBundle && !this.tornBundleDone) cards.push(this.tornBundleCard());
       const kinds = Object.keys(PRESETS) as (keyof typeof PRESETS)[];
       const presetBtns = kinds.map((k) =>
         button(h('span', {}, h('b', {}, PRESETS[k].label), h('small', {}, PRESETS[k].hint)), () => {
@@ -546,7 +579,7 @@ export class App {
       );
       cards.push(h('div.card', {}, h('div.kicker', {}, 'Набор купюр в ящик'), h('div.choices.col', {}, ...presetBtns)));
       if (plan.ops.includes('exchange')) cards.push(h('div.card', {}, h('div.kicker', {}, 'Курсы на табло (условные)'), h('p', {}, `Доллар: покупка ${fmt(USD_BUY)} · продажа ${fmt(USD_SELL)}`)));
-      if (!plan.tornBundle || this.tornBundleDone) cards.push(h('div.actions.dock', {}, button(enterLabel('Открыть двери'), () => this.openDoors(), 'primary big', { 'data-test': 'open' })));
+      cards.push(h('div.actions.dock', {}, button(enterLabel('Открыть двери'), () => this.openDoors(), 'primary big', { 'data-test': 'open' })));
     }
     this.setPanel(...cards);
     this.enterPresses('[data-test="open"]');
@@ -571,6 +604,7 @@ export class App {
       h('div.choices', {}, button('Поверить ленте', () => {
         lock();
         res.replaceChildren(h('p.bad', {}, 'Лента надорвана — верить ей нельзя. Считаем машинкой.'));
+        res.scrollIntoView({ block: 'center' });
         this.after(1800, () => this.tornCount(res));
       }, 'choice ghosty', { 'data-test': 'torn-trust' }), button('Пересчитать машинкой', () => {
         lock();
@@ -591,7 +625,7 @@ export class App {
         if (this.st) this.st.xp += 15;
         this.renderMorning();
       }, 'primary', { 'data-test': 'torn-act' }));
-      res.scrollIntoView({ block: 'nearest' });
+      res.scrollIntoView({ block: 'center' });
     });
   }
 
@@ -608,7 +642,7 @@ export class App {
     this.later = [];
     this.ghost = null;
     this.hintText = null;
-    this.saveShift();
+    if (!this.saveShift()) this.toast(NOT_SAVED, 'warn');
     sfx.ding();
   }
 
@@ -651,7 +685,7 @@ export class App {
       const kept = this.saveShift();
       const gain = sh.lunchCharge;
       this.setPanel(
-        h('div.card.lunch', {}, h('div.kicker', {}, 'Перерыв'), h('h2', {}, 'Обед'), h('p', {}, 'Мавлюда\u2011опа: «Посиди спокойно — заодно и очки подзарядятся».'), sh.visorOn ? h('p', {}, gain ? `Визор: +${gain}% заряда.` : 'Визор заряжен полностью.') : null, h('p.muted', {}, kept ? 'Игра сохранена.' : 'Браузер не даёт сохранить игру: не закрывай вкладку.'), h('div.actions', {}, button(enterLabel('Продолжить'), () => {
+        h('div.card.lunch', {}, h('div.kicker', {}, 'Перерыв'), h('h2', {}, 'Обед'), h('p', {}, 'Мавлюда\u2011опа: «Посиди спокойно — заодно и очки подзарядятся».'), sh.visorOn ? h('p', {}, gain ? `Визор: +${gain}% заряда.` : 'Визор заряжен полностью.') : null, h('p.muted', {}, kept ? 'Игра сохранена.' : `${NOT_SAVED}.`), h('div.actions', {}, button(enterLabel('Продолжить'), () => {
           sh.finishLunch();
           this.saveShift();
           this.lastKey = '';
@@ -697,6 +731,7 @@ export class App {
       ruleEl.hidden = !on;
       help.setAttribute('aria-expanded', String(on));
       if (on) this.panel.scrollTop = 0;
+      this.noteEnd();
     };
     let fresh = false;
     if (rule) {
@@ -710,7 +745,8 @@ export class App {
     if (ruleEl) ruleEl.hidden = !fresh;
     if (help) help.hidden = fresh;
     const header = h(
-      'div.client',
+      // the sum to type is only in these words: they stay in sight whatever scrolls
+      `div.client${s.step.t === 'enter' && s.step.sourceKind === 'speech' ? '.tells' : ''}` as 'div',
       {},
       faceSvg(c.person.face, 54),
       h(
@@ -734,9 +770,27 @@ export class App {
       help.classList.add('new');
       help.append(h('span', {}, ' Правило'));
     }
-    // if it still does not fit, the work area matters more than the top (on a phone lying on its side only the widget scrolls)
-    if (getComputedStyle(widget).overflowY === 'auto') widget.scrollTop = widget.scrollHeight;
-    else this.panel.scrollTop = this.panel.scrollHeight;
+    this.toEnd();
+  }
+
+  /** What scrolls when a step does not fit: the panel, or the widget in it on a phone lying on its side. */
+  private scroller(): Element {
+    const widget = this.panel.querySelector('.widget');
+    return widget && getComputedStyle(widget).overflowY === 'auto' ? widget : this.panel;
+  }
+
+  /** If a step does not fit, its work area matters more than the top. */
+  private toEnd(): void {
+    const el = this.scroller();
+    el.scrollTop = el.scrollHeight;
+    this.atEnd = true;
+  }
+
+  /** Does it stand at its end now? While the height is changing the answer would be about the step before. */
+  private noteEnd(): void {
+    if (this.panel.clientHeight !== this.panelH) return;
+    const el = this.scroller();
+    this.atEnd = el.scrollHeight - el.clientHeight - el.scrollTop < 4;
   }
 
   /** The button with the glasses appears on day 2 without a word: its first two clients come with an explanation. */
@@ -837,6 +891,7 @@ export class App {
       this.hintEl.textContent = hint.text;
       this.hintEl.hidden = false;
       this.hintEl.scrollIntoView({ block: 'nearest' });
+      this.noteEnd();
     }
     this.updateVisorBtn(sh);
     if (hint.ghost) this.setGhost?.(hint.ghost);
