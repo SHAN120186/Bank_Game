@@ -244,6 +244,34 @@ const eq = (what, got, want) => {
       eq('first morning: no page errors', p.errors, []);
       await p.context().close();
     },
+    async guideForIphone() { // docs/PLAYTEST.md, "Первый iPhone проверь заранее": on a healthy phone every point can be done as it is written
+      const p = await open(PHONE);
+      const named = async (name) => { await p.waitForTimeout(420); await p.locator('button:visible', { hasText: name }).first().tap({ timeout: 3000 }); };
+      await named('Новая игра');
+      await named('Сменить сейчас');
+      await named('Открыть двери');
+      await named('Следующий');
+      await p.tap2('.choices button');
+      await p.waitForSelector('.stack');
+      await doubleTap(p, '.stack');
+      await p.waitForSelector(T('accept'), { timeout: 8000 });
+      eq('the guide, 1: two quick taps on the pile, and the machine has counted it once', digits(await p.textContent('.machine')).replace(/^0+/, '').length > 0 && (await p.visible(T('accept'))), true);
+      await named('Принять');
+      await p.waitForSelector(T('field'));
+      await p.waitForTimeout(420);
+      await p.tap('[data-key="1"]');
+      const zero = await p.locator('[data-key="0"]').boundingBox();
+      for (let i = 0; i < 5; i++) { await p.touchscreen.tap(zero.x + zero.width / 2, zero.y + zero.height - 1.5); await p.waitForTimeout(90); }
+      eq('the guide, 2: one and five zeros', (await p.textContent(T('field'))).replace(/\s/g, ' ').trim(), '100 000');
+      await named('✎');
+      await p.locator(T('note-text')).fill('слово');
+      await named('Сохранить');
+      await named('✎');
+      await named('Открыть отчёт о прохождении');
+      eq('the guide, 3 and 6: the note is in the report, and the report can be copied', [/слово/.test(await p.inputValue(T('report-text'))), (await p.textContent(T('report-copy'))).trim()], [true, 'Скопировать текст']);
+      eq('the guide: no page errors', p.errors, []);
+      await p.context().close();
+    },
     async noStorage() { // private mode of some browsers: storage throws
       const p = await open({}, () => { Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('denied', 'SecurityError'); } }); });
       await p.tap2(T('new'));
@@ -433,6 +461,45 @@ const eq = (what, got, want) => {
       });
       eq('two thumbs type two digits, not three', await typed(), '13');
       eq('between keys: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async edgeOfKeys() { // Chrome gives a key the finger that came down just above it, but may send its click between the keys
+      const p = await open(PHONE, 2);
+      await p.tap2(T('continue'));
+      const send = await fingers(p);
+      const touch = async (x, y) => { await send('touchStart', { x, y, id: 1, radiusX: 11, radiusY: 11 }); await send('touchEnd'); };
+      const box = (sel) => p.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.left + r.width / 2, top: r.top, bottom: r.bottom }; }, sel);
+      const press = (sel) => p.evaluate((s) => document.querySelector(s).click(), sel);
+      await steps(p, (s, sol) => s === 'shift' && sol.step === 'enter');
+      await p.waitForTimeout(300);
+      const lost = [];
+      for (const [upper, lower] of [['2', '5'], ['5', '8'], ['8', '0']]) {
+        const [a, b] = [await box(`[data-key="${upper}"]`), await box(`[data-key="${lower}"]`)];
+        await press('[data-key="1"]'); // a sum does not begin with a zero
+        for (let y = a.bottom - 1; y < b.top + 1; y += 0.5) {
+          await touch(a.x, y);
+          const typed = digits(await p.textContent(T('field')));
+          if (typed === `1${upper}` || typed === `1${lower}`) await press('[data-key="⌫"]');
+          else lost.push(`${upper}/${lower} at ${y.toFixed(1)}: ${typed}`);
+        }
+        await press('[data-key="⌫"]');
+      }
+      eq('every tap between two rows of keys types one digit', lost, []);
+      await steps(p, (s, sol) => s === 'shift' && sol.step === 'payout');
+      await p.waitForTimeout(300);
+      const deaf = [];
+      for (const [width, height] of [[390, 664], [412, 760]]) {
+        await p.setViewportSize({ width, height });
+        await p.waitForTimeout(150);
+        const b = await box(T('by-1'));
+        for (let y = b.top - 2; y < b.top + 1; y += 0.5) {
+          await press(T('by-10'));
+          await touch(b.x, y);
+          if (!(await p.evaluate((s) => document.querySelector(s).classList.contains('on'), T('by-1')))) deaf.push(`${width}x${height} at ${y.toFixed(1)}`);
+        }
+      }
+      eq('and every tap at the edge of "по 1" switches', deaf, []);
+      eq('edges of keys: no page errors', p.errors, []);
       await p.context().close();
     },
     async thumbOnTheTray() { // "по 10" and "Очистить" work while the other thumb is still on a note

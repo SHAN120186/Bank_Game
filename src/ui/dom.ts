@@ -76,6 +76,8 @@ const CLICK_MS = 400;
 const SAME_PX = 3;
 /** …or a little aside: an iPhone hears a finger between two keys where it is, but clicks the key beside it (up to 15 px away). */
 const NEAR_PX = 30;
+/** A finger that has moved less than this has not slid off the key it came down on. */
+const SLID_PX = 8;
 /** The last fingers whose click has not come yet, the newest first. */
 let fingers: Finger[] = [];
 /** The finger behind the click that is being heard now: none if it is the second click of a counted finger or belongs to nobody. */
@@ -156,7 +158,10 @@ export function onTap(el: HTMLElement, fn: () => void): void {
     if (held !== count || finger?.id !== e.pointerId) return; // a mouse, or the next finger has counted it
     held = null;
     const r = el.getBoundingClientRect();
-    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return; // slid off: if it is still a tap for the browser, a click follows
+    const [x, y] = finger.spots[0] ?? [0, 0];
+    // Chrome gives a key the fingers that come down just beside it, but may send their click between the keys: such a finger counts here
+    const stayed = Math.hypot(e.clientX - x, e.clientY - y) < SLID_PX;
+    if (!stayed && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) return; // slid off: if it is still a tap for the browser, a click follows
     count();
   });
   el.addEventListener('click', (e) => {

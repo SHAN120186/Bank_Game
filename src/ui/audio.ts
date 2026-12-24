@@ -1,5 +1,6 @@
 /** Synthesised sounds: no audio files, nothing fetched. */
 let ctx: AudioContext | null = null;
+let born = 0; // when it was made
 let muted = false;
 /** the context's own clock when a sound was last asked for, since when it has been standing there, and when it was last started anew */
 let clock = 0;
@@ -14,11 +15,21 @@ export function setMuted(m: boolean): void {
 /** The context, if a sound can be heard now. One that cannot is dropped: later they would all come out at once. */
 function ready(): AudioContext | null {
   if (muted) return null;
-  // Safari before 14.1 knows it by its old name only
-  const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-  const c = (ctx ??= new Context());
-  const wake = (): void => void c.resume().catch(() => {});
   const now = performance.now();
+  if (ctx && !clock && !ctx.currentTime && now - born > STANDS_MS) {
+    // the phone could not start it, during a call for example, and will not later: it goes, with the sounds waiting in it
+    const stillborn = ctx;
+    ctx = null;
+    stillborn.close().catch(() => {});
+  }
+  if (!ctx) {
+    // Safari before 14.1 knows it by its old name only
+    const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    ctx = new Context();
+    born = now;
+  }
+  const c = ctx;
+  const wake = (): void => void c.resume().catch(() => {});
   if (c.currentTime !== clock) {
     clock = c.currentTime;
     since = now;

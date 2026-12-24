@@ -23,6 +23,10 @@ class FakeContext {
     this.state = 'suspended';
     return Promise.resolve();
   }
+  close(): Promise<void> {
+    this.asked.push('close');
+    return Promise.resolve();
+  }
   createGain(): unknown {
     return { gain: { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} }, connect: (x: unknown) => x };
   }
@@ -54,6 +58,25 @@ describe('sound on a phone', () => {
     sfx.ding();
     expect(FakeContext.last.asked).toEqual(['resume']);
     expect(FakeContext.last.sounds).toEqual([0]);
+  });
+
+  it('that the phone could not start is made anew, without the sounds waiting in it', () => {
+    sfx.leave(); // a client has left before the first tap, or the page was opened during a call
+    const first = FakeContext.last;
+    pass(400, false);
+    sfx.click();
+    expect(FakeContext.last).toBe(first); // a slow phone gets its second
+    pass(1500, false);
+    sfx.click();
+    const second = FakeContext.last;
+    expect(second).not.toBe(first);
+    expect(first.asked.at(-1)).toBe('close');
+    expect([second.asked, second.sounds]).toEqual([['resume'], [0]]);
+    for (let i = 0; i < 20; i++) {
+      pass(1100);
+      sfx.click();
+    }
+    expect(FakeContext.last).toBe(second); // one that runs stays
   });
 
   it('is started anew when the clock stands still, and nothing piles up meanwhile', async () => {
