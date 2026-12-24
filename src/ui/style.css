@@ -239,8 +239,7 @@ canvas {
     grid-column: 2;
     grid-row: 1 / -1;
     max-height: 100%;
-    overflow-y: auto;
-    overscroll-behavior: contain;
+    overflow-y: auto; /* and with an open memo the panel after it: the main button may lie below the edge then */
     padding: 8px 10px;
     gap: 5px;
   }

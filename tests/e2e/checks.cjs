@@ -642,6 +642,44 @@ const eq = (what, got, want) => {
         await p.context().close();
       }
     },
+    async roomForTheHint() { // the hint is paid for: it is seen in full, and the main button does not slide away because of it
+      const whole = (page, sel) => page.evaluate((q) => { const r = document.querySelector(q).getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }, sel);
+      for (const [width, height] of [[740, 300], [667, 311]]) { // on its side: the memo is open on the left
+        const p = await open({ ...PHONE, viewport: { width, height } }, [4, 4246]);
+        await p.tap2(T('continue'));
+        await steps(p, (s, sol) => s === 'shift' && sol.op === 'withdraw' && sol.step === 'check');
+        await p.waitForTimeout(300);
+        const memo = await p.visible(T('rule'));
+        await doubleTap(p, T('visor'));
+        await p.waitForTimeout(450);
+        eq(`${width}x${height}: the memo makes room for the hint, also after a double tap`, [memo, await p.visible(T('rule')), await p.visible(T('help')), await inSight(p, '.hint')], [true, false, true, true]);
+        eq('and the main button is whole', await whole(p, T('check-ok')), true);
+        await steps(p, (s, sol) => s === 'shift' && sol.step === 'payout');
+        await p.waitForTimeout(450);
+        if (!(await p.visible(T('rule')))) await p.tap2(T('help'));
+        const send = await fingers(p);
+        for (let i = 0; i < 3; i++) { // the memo opened by hand may be longer than the screen: a swipe over the work brings the button back
+          await send('touchStart', { x: width * 0.7, y: height - 70 });
+          for (let y = height - 100; y > 60; y -= 30) { await send('touchMove', { x: width * 0.7, y }); await p.waitForTimeout(16); }
+          await send('touchEnd');
+          await p.waitForTimeout(350);
+        }
+        eq('with an open memo "Отдать клиенту" can be reached', await whole(p, T('give')), true);
+        eq('room for the hint: no page errors', p.errors, []);
+        await p.context().close();
+      }
+      for (const [width, height] of [[360, 560], [320, 454]]) { // upright: the client's words stay at the top, over whatever scrolls
+        const p = await open({ ...PHONE, viewport: { width, height } }, [3, 4245]);
+        await p.tap2(T('continue'));
+        await steps(p, (s, sol) => s === 'shift' && sol.op === 'withdraw' && sol.step === 'enter');
+        await p.waitForTimeout(450);
+        await p.tap2(T('visor'));
+        await p.waitForTimeout(150);
+        eq(`${width}x${height}: the hint is not behind the client's words`, await inSight(p, '.hint'), true);
+        eq('words over the hint: no page errors', p.errors, []);
+        await p.context().close();
+      }
+    },
     async paleNumber() { // the number that the visor shows lies exactly under the digits being typed
       for (const [width, height] of [[844, 326], [390, 664]]) {
         const p = await open({ ...PHONE, viewport: { width, height } }, 3);
@@ -1021,6 +1059,56 @@ const eq = (what, got, want) => {
       await steps(p, (s) => s === 'reconcile');
       eq('and the drawer matches in the evening', await p.bank('diff'), 0);
       eq('rate: no page errors', p.errors, []);
+      await p.context().close();
+    },
+    async reloadInTheEvening() { // the phone rings during the recount: its time and hints stay in the report, and nobody is sent back to the hall
+      const p = await open(PHONE, [2, 3]);
+      const kept = () => p.evaluate(() => JSON.parse(localStorage.getItem('bank-teller-playlog-v1')).recon ?? null);
+      const report = async () => {
+        await p.tap2(T('report'));
+        await p.waitForSelector(T('report-text'));
+        const line = (await p.inputValue(T('report-text'))).match(/День 2 —.*/)?.[0] ?? '';
+        await p.keyboard.press('Escape');
+        return line;
+      };
+      await p.tap2(T('continue'));
+      let wrong = false;
+      await steps(p, async (s, sol) => { // one wrong rate: there is something to look for
+        if (s === 'shift' && sol.step === 'choose' && !wrong) {
+          wrong = true;
+          await p.evaluate(() => document.querySelector('[data-test="opt-1"]').click());
+        }
+        return s === 'reconcile';
+      });
+      await p.bank('timeScale', 1);
+      await p.tap2(T('recount'));
+      await p.waitForSelector(T('visor-lines'));
+      await p.waitForTimeout(2500);
+      await p.tap2(T('visor-lines'));
+      await p.waitForTimeout(100);
+      const before = await kept();
+      eq('the recount is measured while it goes on', [before.day, before.sec > 3, before.hints], [2, true, 1]);
+      await p.reload();
+      await p.waitForSelector(T('continue'));
+      await p.waitForTimeout(400);
+      eq('whoever stops in the middle of it leaves a trace in the report', /сверка не закончена, прошло \d+ с, подсказок визора: 1$/.test(await report()), true);
+      await p.waitForTimeout(400);
+      await p.tap2(T('continue'));
+      await p.waitForTimeout(250);
+      eq('after a reload the recount is back at once', [await p.bank('screen'), (await p.textContent('.toasts')).trim()], ['reconcile', '']);
+      await p.waitForTimeout(400);
+      await p.tap2(T('recount'));
+      await p.waitForSelector(T('not-found'));
+      await p.waitForTimeout(1500);
+      await p.tap2(T('not-found'));
+      await p.waitForTimeout(900);
+      await p.tap2(T('not-found'));
+      await p.waitForSelector(T('results-ok'));
+      await p.waitForTimeout(400);
+      const said = await report();
+      const sec = Number(said.match(/сверка (\d+) с/)?.[1]);
+      eq('and its seconds and hints are counted from the beginning', [sec >= before.sec + 3, sec < before.sec + 15, /подсказок визора: 1,/.test(said), await kept()], [true, true, true, null]);
+      eq('evening: no page errors', p.errors, []);
       await p.context().close();
     },
     async whomToBelieve() { // day 1, the client who counted wrong at home: the rule is in sight, the button names who comes

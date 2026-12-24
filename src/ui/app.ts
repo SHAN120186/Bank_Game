@@ -55,6 +55,8 @@ export class App {
   private hintText: string | null = null;
   private hintEl: HTMLElement | null = null;
   private setGhost: ((v: string) => void) | null = null;
+  /** a memo cut in half helps nobody: without room for it the button "?" takes its place and calls attention to itself */
+  private foldMemo: () => boolean = () => false;
   /** what was said at the very end of an operation: it goes to the result card, not into a vanishing message */
   private lastWords: Feedback[] = [];
   /** clients who have walked out today and are already announced */
@@ -92,8 +94,6 @@ export class App {
   // playtest log (local only)
   private log: PlayLog = loadLog(safeStorage()) ?? emptyLog(deviceLabel());
   private pend: { id: string; steps: Record<string, number>; sec: number; hints: number } | null = null;
-  private reconStart = 0;
-  private reconHints = 0;
   private logSavedAt = 0;
   /** false: the browser keeps nothing, the report lives in the memory of this tab */
   private logKept = true;
@@ -375,6 +375,7 @@ export class App {
       this.pend.sec += dt;
       this.pend.steps[s.step.t] = (this.pend.steps[s.step.t] ?? 0) + dt;
     }
+    if (this.screen === 'reconcile' && this.log.recon) this.log.recon.sec += dt;
     if (this.log.playSec - this.logSavedAt > 10) this.persistLog();
   }
 
@@ -437,8 +438,8 @@ export class App {
     this.persistLog();
     openReport(this.log, () => {
       this.shift = null;
+      safeStorage()?.removeItem(LOG_KEY); // before the mark: another tab that sees it must not find the old report any more
       wipe();
-      safeStorage()?.removeItem(LOG_KEY);
       this.log = emptyLog(deviceLabel());
       this.showTitle();
     });
@@ -546,6 +547,7 @@ export class App {
   private startDay(st: GameState): void {
     this.st = st;
     noteBuild(this.log, __BUILD__);
+    delete this.log.recon; // of a game that was given up in the evening
     this.shift = null;
     this.screen = 'morning';
     this.todaysOutcomes = morningOutcomes(st);
@@ -769,13 +771,18 @@ export class App {
     const kh = this.keyHandler;
     this.setPanel(header, this.hintEl, this.visorIntro(sh, s), ruleEl, widget);
     this.keyHandler = kh;
-    // a memo cut in half helps nobody: without room for it the button takes its place and calls attention to itself
-    if (fresh && ruleEl && help && this.panel.scrollHeight - this.panel.clientHeight > 2) {
+    this.foldMemo = () => {
+      if (!ruleEl || !help || ruleEl.hidden || this.panel.scrollHeight - this.panel.clientHeight <= 2) return false;
       ruleEl.hidden = true;
-      help.hidden = false;
-      help.classList.add('new');
-      help.append(h('span', {}, ' Правило'));
-    }
+      help.setAttribute('aria-expanded', 'false');
+      if (help.hidden) {
+        help.hidden = false;
+        help.classList.add('new');
+        help.append(h('span', {}, ' Правило'));
+      }
+      return true;
+    };
+    this.foldMemo();
     this.toEnd();
   }
 
@@ -896,7 +903,10 @@ export class App {
     if (this.hintEl) {
       this.hintEl.textContent = hint.text;
       this.hintEl.hidden = false;
-      this.hintEl.scrollIntoView({ block: 'nearest' });
+      if (this.foldMemo()) this.panelChanged(); // "?" may stand where the glasses were: a double tap must not open the memo again
+      const client = this.hintEl.previousElementSibling;
+      if (client && getComputedStyle(client).position === 'sticky') this.panel.scrollTop = 0; // else it would lie behind the client's words
+      else this.hintEl.scrollIntoView({ block: 'nearest' });
       this.atEnd = false; // it is being read now, like the memo
     }
     this.updateVisorBtn(sh);
@@ -907,10 +917,11 @@ export class App {
   // ---------------- reconciliation ----------------
   private goReconcile(): void {
     const sh = this.shift;
-    if (!sh) return;
+    if (!sh || !this.st) return;
     this.screen = 'reconcile';
-    this.reconStart = this.log.playSec;
-    this.reconHints = 0;
+    this.saveShift(); // after a reload the player comes straight back to the recount, and its time goes on
+    if (this.log.recon?.day !== this.st.day) this.log.recon = { day: this.st.day, sec: 0, hints: 0 };
+    this.persistLog();
     const out = h('div.stack-col');
     const btn = button(enterLabel('Пересчитать всё'), () => {
       start.remove();
@@ -932,7 +943,10 @@ export class App {
       recountView(sh, {
         toast: (text, kind) => this.toast(text, kind),
         price: (shortage) => dayMoney(st, sh, { diff: -shortage, found: false, rest: -shortage, owed: 0 }).paid,
-        onHint: () => this.reconHints++,
+        onHint: () => {
+          if (this.log.recon) this.log.recon.hints++;
+          this.persistLog();
+        },
         onFix: () => this.saveShift(),
         onRedraw: () => this.panelChanged(),
         onDone: (rec) => this.goResults(rec),
@@ -950,7 +964,9 @@ export class App {
     if (!st || !sh || this.screen !== 'reconcile') return;
     const s = closeDay(st, sh, rec, this.todaysOutcomes);
     save(st);
-    this.log.days.push({ day: s.day, served: s.served, left: s.left, meanStars: Math.round(s.meanStars * 10) / 10, diff: rec.diff, rest: rec.rest, found: rec.found, reconSec: Math.round(this.log.playSec - this.reconStart), ...(this.reconHints ? { reconHints: this.reconHints } : {}) });
+    const { sec, hints } = this.log.recon ?? { sec: 0, hints: 0 };
+    delete this.log.recon;
+    this.log.days.push({ day: s.day, served: s.served, left: s.left, meanStars: Math.round(s.meanStars * 10) / 10, diff: rec.diff, rest: rec.rest, found: rec.found, reconSec: Math.round(sec), ...(hints ? { reconHints: hints } : {}) });
     this.persistLog();
     this.screen = 'results';
     for (const t of Array.from(this.toasts.querySelectorAll('.info'))) t.remove(); // the tips of the search are over
